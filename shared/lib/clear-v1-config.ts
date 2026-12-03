@@ -343,6 +343,14 @@ export const V1_KNOWN_ACTORS: Record<string, ActorTag> = {
   // on Clear, USDC to DAI to USDS through Sky's PSM and converter, closed on v4 with 0 priority fee
   // (tx 0xa64e6717). Matched on tx_to.
   "0x000000e4d8f91ff5fa648f989416188de3099020": { label: "Arb bot", kind: "mev" },
+  // Same operator again, live since 2026-11-30: a Uniswap v4 flash of USDT, USDT to USDC on Clear,
+  // a USDS leg, the gain swapped to WETH, 0 priority fee (tx 0x64b336ee). Its third contract, so the
+  // calling EOA is tagged too: the next one will be matched on tx_from.
+  "0x0000000076db394b8d1c1f21e1a8b3e8e95a393f": { label: "Arb bot", kind: "mev" },
+  "0x747f1f72d09605ad65d716e9b09983efdc5b4da3": { label: "Arb bot", kind: "mev" },
+  // Unverified contract called by EOA 0xbe866376… (5,000+ txs), live since 2026-11-30: borrows USDT
+  // from 0xaef2ad7a…, USDT to USDC on Clear, repays in USDC, 0 priority fee (tx 0x01663c2d). Matched on tx_to.
+  "0x559cedf006cd7753bdc6fcc674611c458c92ce4a": { label: "Arb bot", kind: "mev" },
   // Integrated aggregators, matched on tx_to: the swapper is the user's EOA, the actor is the Clear router.
   ...Object.fromEntries(Object.entries(V1_INTEGRATIONS).map(([a, label]) => [a, { label, kind: "aggregator" as const }])),
   // Pimlico bundler EOA (identified by Figue, 2026-11-17): it pays the gas of an ERC-4337 user
