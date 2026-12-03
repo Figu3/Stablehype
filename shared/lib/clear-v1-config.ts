@@ -348,9 +348,13 @@ export const V1_KNOWN_ACTORS: Record<string, ActorTag> = {
   // calling EOA is tagged too: the next one will be matched on tx_from.
   "0x0000000076db394b8d1c1f21e1a8b3e8e95a393f": { label: "Arb bot", kind: "mev" },
   "0x747f1f72d09605ad65d716e9b09983efdc5b4da3": { label: "Arb bot", kind: "mev" },
-  // Unverified contract called by EOA 0xbe866376… (5,000+ txs), live since 2026-11-30: borrows USDT
-  // from 0xaef2ad7a…, USDT to USDC on Clear, repays in USDC, 0 priority fee (tx 0x01663c2d). Matched on tx_to.
+  // Unverified contract deployed 2026-11-28 by EOA 0xbe866376…, which also deployed 0x2819bac7 above
+  // and is the only caller of both. A multi-venue arb bot: on Clear it borrows USDT from Metric's
+  // USDC/USDT pool 0xaef2ad7a…, Uniswap v4/v3 or a CL pool, sells it for USDC, redeems the iouUSDT, repays
+  // in USDC and pays its gain to the builder as ETH (tx 0x01663c2d). The EOA is tagged so its next
+  // contract is matched on tx_from.
   "0x559cedf006cd7753bdc6fcc674611c458c92ce4a": { label: "Arb bot", kind: "mev" },
+  "0xbe866376356ca42c4ae406291199c6e0feda73a0": { label: "Arb bot", kind: "mev" },
   // Integrated aggregators, matched on tx_to: the swapper is the user's EOA, the actor is the Clear router.
   ...Object.fromEntries(Object.entries(V1_INTEGRATIONS).map(([a, label]) => [a, { label, kind: "aggregator" as const }])),
   // Pimlico bundler EOA (identified by Figue, 2026-11-17): it pays the gas of an ERC-4337 user
