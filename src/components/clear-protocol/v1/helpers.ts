@@ -1,4 +1,5 @@
 import { V1_TOKENS, type ActorKind, type OriginKind, type V1Token } from "@shared/lib/clear-v1-config";
+import type { ClearV1Period } from "@/hooks/use-clear-v1";
 import { formatUSD } from "../format";
 
 export const STALE = "oracle stale";
@@ -39,6 +40,20 @@ export const amount =(v: number | null) =>
 
 /** Dollars that keep their cents under $10: fees run to cents a day and must not round to "$6". */
 export const money = (v: number) => (v === 0 ? "$0" : Math.abs(v) < 10 ? `$${v.toFixed(2)}` : formatUSD(v));
+
+/**
+ * What the market maker, Sève, took on Base rebalances. An older Worker sends the reserve's result
+ * only, which also holds what outside callers of rebalanceSwap took.
+ */
+export const mmFeesOf = (p: ClearV1Period) => p.mmFees ?? -p.revenue.rebalanceResult;
+
+/** One line on the period's fee bypasses, or null when there is none to report. */
+export function feeBypassNote(p: ClearV1Period): string | null {
+  const b = p.feeBypass;
+  if (!b || b.txs === 0) return null;
+  return `${b.txs} fee ${b.txs === 1 ? "bypass" : "bypasses"}, ${money(b.volume)} deposited as one asset and withdrawn as another in the same transaction: `
+    + `not counted as swap volume, ${money(b.fees)} paid to the treasury`;
+}
 
 /** "2026-11-04" as "Nov 4". */
 export const shortDate = (iso: string) =>

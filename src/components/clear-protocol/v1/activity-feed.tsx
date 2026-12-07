@@ -7,6 +7,7 @@ import { useClearV1Activity } from "@/hooks/use-clear-v1";
 import { formatAge } from "../format";
 import { useNowSeconds } from "./use-now";
 import { v1EventTag } from "@shared/lib/clear-v1-config";
+import { IS_CONTROL_SITE } from "@/lib/site-mode";
 import { ACTOR_TAG_CLASS, amount, shortAddr, tokenLabel } from "./helpers";
 
 const FILTERS = [
@@ -83,7 +84,15 @@ export function ActivityFeed({ title = "Activity", actors }: { title?: string; a
             {events.slice(0, shown).map((e) => (
               <TableRow key={`${e.tx_hash}-${e.log_index}`}>
                 <TableCell className="text-xs text-muted-foreground">{formatAge(now - e.timestamp)}</TableCell>
-                <TableCell className="text-xs">{e.event_name}</TableCell>
+                <TableCell className="text-xs">
+                  {e.event_name}
+                  {IS_CONTROL_SITE && e.fee_bypass === 1 && (
+                    <span className="ml-1.5 font-sans text-xs font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400"
+                      title="A deposit of one asset withdrawn as another in the same transaction: a conversion that skips swap()">
+                      Fee bypass
+                    </span>
+                  )}
+                </TableCell>
                 <TableCell className="text-xs">
                   {e.token_in || e.token_out ? `${tokenLabel(e.token_in, data?.tokens)} to ${tokenLabel(e.token_out, data?.tokens)}` : "-"}
                 </TableCell>

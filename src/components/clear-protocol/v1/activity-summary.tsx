@@ -3,7 +3,8 @@
 import { useState } from "react";
 import type { ClearV1Overview, ClearV1Period } from "@/hooks/use-clear-v1";
 import { DailyChart, FEE_PARTS, METRICS, percent, periodFeeSplit, type Metric } from "./daily-chart";
-import { bps, inBps, money } from "./helpers";
+import { IS_CONTROL_SITE } from "@/lib/site-mode";
+import { bps, feeBypassNote, inBps, mmFeesOf, money } from "./helpers";
 import { OriginSplit } from "./origin-split";
 import { Segmented } from "./segmented";
 
@@ -43,9 +44,9 @@ function sub(metric: Metric, p: ClearV1Period): string {
   if (metric === "volume") return plural(p.swapCount, "swap");
   if (metric === "fees") return "Kept by LPs and treasury";
   if (metric === "mmFees") {
-    const mm = -p.revenue.rebalanceResult;
-    const b = p.rebalanceVolume ? inBps(mm, p.rebalanceVolume) : null;
-    return b === null ? "On Base rebalances, at par" : `${bps(b)} of rebalanced volume, at par`;
+    const volume = p.mmVolume ?? p.rebalanceVolume;
+    const b = volume ? inBps(mmFeesOf(p), volume) : null;
+    return b === null ? "On Sève's Base rebalances, at par" : `${bps(b)} of the volume Sève rebalanced, at par`;
   }
   if (metric === "rebalances") {
     const count = plural(p.rebalanceCount, "rebalance");
@@ -74,6 +75,8 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
   // How one-sided the flow was: what had to be moved back, against what was swapped.
   const ofSwaps = period?.rebalanceVolume !== undefined && period.swapVolume > 0
     ? period.rebalanceVolume / period.swapVolume : null;
+  // Abuse of the single-asset path is for the control center, like what the market maker earns.
+  const bypass = IS_CONTROL_SITE && period ? feeBypassNote(period) : null;
 
   return (
     <div className="rounded-xl border bg-card p-4 space-y-4">
@@ -133,6 +136,12 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
         </div>
         <DailyChart daily={overview?.daily} metric={metric} days={days} />
       </div>
+
+      {bypass && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground/90">
+          <span className="font-semibold">{span}:</span> {bypass}.
+        </p>
+      )}
 
       <OriginSplit period={period} span={span} />
     </div>

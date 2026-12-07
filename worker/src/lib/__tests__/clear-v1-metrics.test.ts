@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeBurnPerHour, computeLpApr, computeNavApr, computeRevenue, computeRunway, computeTvl, computeVolume, percentile, priceOn, type MetricEvent } from "../clear-v1-metrics";
+import { computeBurnPerHour, computeFeeBypass, computeLpApr, computeNavApr, computeRevenue, computeRunway, computeTvl, computeVolume, percentile, priceOn, type MetricEvent } from "../clear-v1-metrics";
 
 const BLP = "0xd1b4d7f6f651c13b687a22fc97b718aad3a0e41d";
 const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
@@ -77,6 +77,37 @@ describe("computeRevenue", () => {
     const base = ev({ kind: "rebalance", token_in: USDC, token_out: USDT, amount_in_raw: "1000000", amount_out_raw: "999000" });
     const meta = ev({ ...base, contract: "0x4ff500233d1898ae2ac5ad61296780ba35dcaed4" });
     expect(computeRevenue([base, meta], new Map()).rebalanceResult).toBeCloseTo(0.001, 6);
+  });
+});
+
+describe("computeFeeBypass", () => {
+  // Tx 0xfa02a6d8 of 2026-12-07: 58,209.82 USDC in, 58,233.12 USDT out, 1 bp to the treasury on each leg.
+  const deposit = ev({ tx_hash: "0xb", kind: "deposit", token_in: USDC, volume_token: USDC, volume_units: 58_209.820577, fee_token: USDC, fee_treasury_units: 5.820982 });
+  const withdraw = ev({ tx_hash: "0xb", kind: "withdraw", token_out: USDT, volume_token: USDT, volume_units: 58_233.119066, fee_token: USDT, fee_treasury_units: 5.823894 });
+  const none = { txs: 0, volume: 0, fees: 0 };
+
+  it("pairs a single-asset deposit with a withdrawal of another asset on the same reserve in one tx", () => {
+    const b = computeFeeBypass([deposit, withdraw, ev({ volume_units: 100 })], new Map());
+    expect(b.txs).toBe(1);
+    expect(b.volume).toBeCloseTo(58_209.820577, 6); // the deposit leg, never both
+    expect(b.fees).toBeCloseTo(11.644876, 6);
+  });
+  it("leaves a deposit or a withdrawal on its own alone", () => {
+    expect(computeFeeBypass([deposit], new Map())).toEqual(none);
+    expect(computeFeeBypass([withdraw], new Map())).toEqual(none);
+  });
+  it("needs both legs in the same tx", () => {
+    expect(computeFeeBypass([deposit, { ...withdraw, tx_hash: "0xc" }], new Map())).toEqual(none);
+  });
+  it("needs both legs on the same reserve: a routed trade leaves through another one", () => {
+    expect(computeFeeBypass([deposit, { ...withdraw, contract: "0x4ff500233d1898ae2ac5ad61296780ba35dcaed4" }], new Map())).toEqual(none);
+  });
+  it("does not flag the same asset in and out, which converts nothing", () => {
+    expect(computeFeeBypass([deposit, { ...withdraw, token_out: USDC }], new Map())).toEqual(none);
+  });
+  it("does not flag a proportional deposit or withdrawal, which names no asset", () => {
+    expect(computeFeeBypass([deposit, { ...withdraw, token_out: null }], new Map())).toEqual(none);
+    expect(computeFeeBypass([{ ...deposit, token_in: null }, withdraw], new Map())).toEqual(none);
   });
 });
 

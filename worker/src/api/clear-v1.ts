@@ -1,5 +1,5 @@
 import { getCache, getLastBlock } from "../lib/db";
-import { computeBurnPerHour, computeLpApr, computeNavApr, computeRevenue, computeRunway, computeTvl, computeVolume, percentile, type BlpPrices, type MetricEvent } from "../lib/clear-v1-metrics";
+import { computeBurnPerHour, computeFeeBypass, computeLpApr, computeNavApr, computeRevenue, computeRunway, computeTvl, computeVolume, feeBypassKeys, isFeeBypassLeg, percentile, type BlpPrices, type MetricEvent } from "../lib/clear-v1-metrics";
 import { STATE_CACHE_KEY, type V1State } from "../cron/sync-clear-v1-state";
 import { loadRegistry } from "../lib/clear-v1-registry";
 import { SEVE_SAFES, V1_GAS_WATCHLIST, V1_KYBER_EXECUTOR, V1_ORIGIN_CATEGORIES, v1SwapOrigin } from "@shared/lib/clear-v1-config";
@@ -84,6 +84,17 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
 
     const rebalanceVolume = (rows: typeof events) =>
       computeVolume(rows.filter((e) => e.kind === "rebalance"), prices).reserveLegVolume;
+    // Sève's Safes did it: a Safe shows up as the actor, an EOA as tx_from.
+    const seveAddresses = new Set<string>(SEVE_SAFES.map((s) => s.address));
+    const bySeve = events.filter((e) => seveAddresses.has(e.actor ?? "") || seveAddresses.has(e.tx_from ?? ""));
+    const seveRows = new Set(bySeve);
+    // What the market maker, Sève, took out of Base at par, and the volume it rebalanced for it.
+    // rebalanceSwap is open to anyone, so an outside caller's take is in the reserve's
+    // rebalanceResult and never here.
+    const mm = (rows: typeof events) => {
+      const own = rows.filter((e) => e.kind === "rebalance" && seveRows.has(e));
+      return { mmFees: -computeRevenue(own, prices).rebalanceResult || 0, mmVolume: rebalanceVolume(own) };
+    };
     const firstDate = events.reduce<string | null>((a, e) => (a === null || e.date < a ? e.date : a), null);
     // `before` is the window ahead of this one, or null when history does not cover it whole.
     const summarise = (days: number, inWindow: typeof events, before: typeof events | null) => {
@@ -97,12 +108,15 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
         rebalanceCount: inWindow.filter((e) => e.kind === "rebalance").length,
         rebalanceVolume: rebalanceVolume(inWindow),
         revenue: computeRevenue(inWindow, prices),
+        ...mm(inWindow),
+        // Deposit one asset, withdraw another, in one tx: a conversion that is not a swap.
+        feeBypass: computeFeeBypass(inWindow, prices),
         previous: before
           ? {
               swapVolume: computeVolume(before.filter((e) => e.kind === "swap"), prices).swapVolume,
               revenue: computeRevenue(before, prices).total,
               rebalanceVolume: rebalanceVolume(before),
-              mmFees: -computeRevenue(before, prices).rebalanceResult || 0,
+              mmFees: mm(before).mmFees,
             }
           : null,
       };
@@ -192,8 +206,8 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
         // One event per rebalance, so the per-event sum is the volume moved.
         rebalanceVolume: computeVolume(rebalances, prices).reserveLegVolume,
         rebalanceCount: rebalances.length,
-        // What the rebalancer took out of Base at par: the redemption haircut swaps left in it.
-        mmFees: -revenue.rebalanceResult || 0,
+        // What Sève took out of Base at par: the redemption haircut swaps left in it.
+        mmFees: mm(day).mmFees,
       };
     });
 
@@ -219,9 +233,6 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
     });
 
     // Sève's stake in each reserve, and how much of the activity its Safes did themselves.
-    // A Safe shows up as the actor, an EOA as tx_from.
-    const seveAddresses = new Set<string>(SEVE_SAFES.map((s) => s.address));
-    const bySeve = events.filter((e) => seveAddresses.has(e.actor ?? "") || seveAddresses.has(e.tx_from ?? ""));
     const positions = (state?.reserves ?? []).map((r) => {
       const share = r.seveShares != null && r.supply ? r.seveShares / r.supply : r.seveShares === 0 ? 0 : null;
       return { address: r.address, share, value: share === null || r.netPar === null ? null : share * r.netPar };
@@ -280,6 +291,25 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
 }
 
 const MAX_ACTORS = 10;
+// D1 takes 100 bound values per statement.
+const HASHES_PER_LOOKUP = 90;
+type ActivityRow = { tx_hash: string; contract: string; kind: string; token_in: string | null; token_out: string | null };
+
+/** Every deposit and withdrawal of the given txs: a bypass leg may sit on another page or behind a filter. */
+async function liquidityLegs(db: D1Database, txs: string[]): Promise<ActivityRow[]> {
+  const legs: ActivityRow[] = [];
+  for (let i = 0; i < txs.length; i += HASHES_PER_LOOKUP) {
+    const chunk = txs.slice(i, i + HASHES_PER_LOOKUP);
+    const found = await db
+      .prepare(
+        `SELECT tx_hash, contract, kind, token_in, token_out FROM clear_v1_events
+         WHERE kind IN ('deposit', 'withdraw') AND tx_hash IN (${chunk.map(() => "?").join(", ")})`
+      )
+      .bind(...chunk).all<ActivityRow>();
+    legs.push(...found.results);
+  }
+  return legs;
+}
 
 export async function handleClearV1Activity(db: D1Database, url: URL): Promise<Response> {
   try {
@@ -311,11 +341,15 @@ export async function handleClearV1Activity(db: D1Database, url: URL): Promise<R
        FROM clear_v1_events e ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
        ORDER BY block_number DESC, log_index DESC LIMIT ? OFFSET ?`;
     const [rows, updatedAt, { registry }] = await Promise.all([
-      db.prepare(sql).bind(V1_KYBER_EXECUTOR, ...binds, limit, offset).all(),
+      db.prepare(sql).bind(V1_KYBER_EXECUTOR, ...binds, limit, offset).all<ActivityRow>(),
       newestEventTimestamp(db),
       loadRegistry(db),
     ]);
-    return ok({ events: rows.results, updatedAt, tokens: registry.tokens });
+    // fee_bypass: the row is one leg of a deposit and withdrawal of two assets in one tx (see feeBypassKeys).
+    const liquidityTxs = [...new Set(rows.results.filter((e) => e.kind === "deposit" || e.kind === "withdraw").map((e) => e.tx_hash))];
+    const bypasses = feeBypassKeys(liquidityTxs.length ? await liquidityLegs(db, liquidityTxs) : []);
+    const events = rows.results.map((e) => ({ ...e, fee_bypass: isFeeBypassLeg(e, bypasses) ? 1 : 0 }));
+    return ok({ events, updatedAt, tokens: registry.tokens });
   } catch (err) {
     return fail("clear-v1-activity", err);
   }

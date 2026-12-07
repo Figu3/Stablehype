@@ -86,6 +86,54 @@ export function computeRevenue(events: MetricEvent[], prices: BlpPrices) {
   return { ...r, total: r.swapTreasury + r.swapLp + r.singleAssetTreasury + r.flashLp };
 }
 
+type BypassLeg = Pick<MetricEvent, "tx_hash" | "contract" | "kind" | "token_in" | "token_out">;
+const legKey = (e: Pick<MetricEvent, "tx_hash" | "contract">) => `${e.tx_hash}:${e.contract}`;
+/** A single-asset deposit or withdrawal. A proportional one names no asset. */
+const depositedAsset = (e: BypassLeg) => (e.kind === "deposit" ? e.token_in : null);
+const withdrawnAsset = (e: BypassLeg) => (e.kind === "withdraw" ? e.token_out : null);
+
+/**
+ * Fee bypasses, as `tx_hash:contract` keys: a single-asset deposit and a single-asset withdrawal of
+ * another asset on the same reserve in one tx. It turns one asset into the other at the reserve's
+ * redemption prices without calling swap(), so it pays no swap fee and takes the redemption
+ * haircut meant for the rebalancer. It is never swap volume. A routed trade is not one: it enters
+ * Base and leaves through another reserve.
+ */
+export function feeBypassKeys(events: BypassLeg[]): Set<string> {
+  const deposited = new Map<string, Set<string>>();
+  const withdrawn = new Map<string, Set<string>>();
+  const add = (m: Map<string, Set<string>>, key: string, token: string) => m.set(key, (m.get(key) ?? new Set()).add(token));
+  for (const e of events) {
+    const tokenIn = depositedAsset(e), tokenOut = withdrawnAsset(e);
+    if (tokenIn) add(deposited, legKey(e), tokenIn);
+    if (tokenOut) add(withdrawn, legKey(e), tokenOut);
+  }
+  const keys = new Set<string>();
+  for (const [key, ins] of deposited) {
+    const outs = [...(withdrawn.get(key) ?? [])];
+    if ([...ins].some((i) => outs.some((o) => o !== i))) keys.add(key);
+  }
+  return keys;
+}
+
+/** True for the single-asset legs of a bypass in `keys`, false for anything else in the same tx. */
+export const isFeeBypassLeg = (e: BypassLeg, keys: Set<string>) =>
+  keys.has(legKey(e)) && (depositedAsset(e) ?? withdrawnAsset(e)) != null;
+
+/** Bypass txs, what went in through them (the deposit legs) and the single-asset fees they paid, at par. */
+export function computeFeeBypass(events: MetricEvent[], prices: BlpPrices) {
+  const keys = feeBypassKeys(events);
+  const txs = new Set<string>();
+  let volume = 0, fees = 0;
+  for (const e of events) {
+    if (!isFeeBypassLeg(e, keys)) continue;
+    txs.add(e.tx_hash);
+    fees += (e.fee_treasury_units ?? 0) * priceOn(e.fee_token, e.date, prices);
+    if (e.kind === "deposit") volume += (e.volume_units ?? 0) * priceOn(e.volume_token, e.date, prices);
+  }
+  return { txs: txs.size, volume, fees };
+}
+
 const MIN_APR_DAYS = 3;
 const YEAR_DAYS = 365;
 
