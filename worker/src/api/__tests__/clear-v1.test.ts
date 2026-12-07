@@ -149,6 +149,63 @@ describe("clear-v1 overview", () => {
     expect(body.daily[0].date).toBe(day(200));
   });
 
+  it("counts MM fees on Sève's rebalances only, never an outside rebalancer's take", async () => {
+    const SAFE = "0x7552b3764b5e34a4d15565836885daa50c35ab85";
+    const BOT = "0x800c715a9d1798e9131db2592fb50f2476980149";
+    // 2026-12-07: a bot took 66,858.14 USDT for 66,818.02 USDC, then Sève gave 8,562.56 USDT for 8,557.43 USDC.
+    const outside = (tx: string, date: string) => swap(tx, date, 66_858.14, {
+      kind: "rebalance", actor: BOT, token_in: USDC, token_out: USDT, amount_in_raw: "66818020000", amount_out_raw: "66858140000", volume_token: USDT,
+    });
+    const events = [
+      outside("0xo", day(0)),
+      swap("0xs", day(0), 8_557.426481, {
+        kind: "rebalance", actor: SAFE, token_in: USDT, token_out: USDC, amount_in_raw: "8562564020", amount_out_raw: "8557426481",
+      }),
+      outside("0xp", day(1)),
+    ];
+    const { db } = fakeDb((sql) => {
+      if (sql.includes("FROM cache")) return null;
+      if (sql.includes("FROM clear_v1_events") && sql.includes("kind IN")) return events;
+      return [];
+    });
+    const body = await (await handleClearV1Overview(db)).json() as {
+      periods: { mmFees: number; mmVolume: number; rebalanceVolume: number; revenue: { rebalanceResult: number }; previous: { mmFees: number } | null }[];
+      allTime: { mmFees: number };
+      daily: { date: string; mmFees: number }[];
+    };
+    const d1 = body.periods[0];
+    expect(d1.mmFees).toBeCloseTo(-5.137539, 6);
+    expect(d1.mmVolume).toBeCloseTo(8_557.426481, 6);
+    // The reserve's own figures still hold every rebalance.
+    expect(d1.rebalanceVolume).toBeCloseTo(75_415.566481, 6);
+    expect(d1.revenue.rebalanceResult).toBeCloseTo(-34.982461, 6);
+    expect(body.allTime.mmFees).toBeCloseTo(-5.137539, 6);
+    expect(body.daily.find((d) => d.date === day(0))!.mmFees).toBeCloseTo(-5.137539, 6);
+    expect(body.daily.find((d) => d.date === day(1))!.mmFees).toBe(0);
+    expect(d1.previous!.mmFees).toBe(0); // yesterday held the outside rebalance only
+  });
+
+  it("reports a fee bypass apart from swap volume", async () => {
+    const events = [
+      swap("0xb", day(0), 58_209.820577, { kind: "deposit", token_in: USDC, token_out: null, fee_token: USDC, fee_treasury_units: 5.820982 }),
+      swap("0xb", day(0), 58_233.119066, { kind: "withdraw", token_in: null, token_out: USDT, volume_token: USDT, fee_token: USDT, fee_treasury_units: 5.823894 }),
+      swap("0xd", day(0), 500, { kind: "deposit", token_in: USDC, token_out: null }), // an LP adding one asset
+    ];
+    const { db } = fakeDb((sql) => {
+      if (sql.includes("FROM cache")) return null;
+      if (sql.includes("FROM clear_v1_events") && sql.includes("kind IN")) return events;
+      return [];
+    });
+    const body = await (await handleClearV1Overview(db)).json() as {
+      periods: { swapVolume: number; swapCount: number; feeBypass: { txs: number; volume: number; fees: number } }[];
+    };
+    expect(body.periods[0].swapVolume).toBe(0);
+    expect(body.periods[0].swapCount).toBe(0);
+    expect(body.periods[0].feeBypass.txs).toBe(1);
+    expect(body.periods[0].feeBypass.volume).toBeCloseTo(58_209.820577, 6);
+    expect(body.periods[0].feeBypass.fees).toBeCloseTo(11.644876, 6);
+  });
+
   it("reports Sève's stake per reserve and the activity its Safes did", async () => {
     const SAFE = "0x7552b3764b5e34a4d15565836885daa50c35ab85";
     const reserve = (address: string, seveShares: number | null, netPar: number | null) => ({
@@ -270,6 +327,46 @@ describe("clear-v1 activity", () => {
     const { calls } = await run("kind=swap");
     expect(calls[0].sql).toContain("f.kind = 'alpha_fee' AND f.actor = ?");
     expect(calls[0].sql).toContain("via_kyber");
+  });
+
+  it("flags both legs of a fee bypass, from the legs of the same txs, and nothing else", async () => {
+    const row = (tx: string, kind: string, o: object) => ({ tx_hash: tx, contract: V1_BASE_RESERVE, kind, token_in: null, token_out: null, ...o });
+    const page = [
+      row("0xb", "withdraw", { token_out: USDT }),
+      row("0xb", "deposit", { token_in: USDC }),
+      row("0xd", "deposit", { token_in: USDC }), // its withdrawal is on another page
+      row("0xl", "deposit", { token_in: USDC }), // an LP adding one asset
+      row("0xs", "swap", { token_in: USDT, token_out: USDC }),
+    ];
+    const legs = [...page.slice(0, 4), row("0xd", "withdraw", { token_out: USDT })];
+    const { db, calls } = fakeDb((sql) => {
+      if (sql.includes("FROM cache")) return null;
+      if (sql.includes("MAX(timestamp)")) return { t: 1 };
+      if (sql.includes("LIMIT")) return page;
+      if (sql.includes("tx_hash IN")) return legs;
+      return [];
+    });
+    const res = await handleClearV1Activity(db, new URL("https://x/api/clear-v1-activity"));
+    const body = await res.json() as { events: { tx_hash: string; kind: string; fee_bypass: number }[] };
+    expect(body.events.map((e) => [e.tx_hash, e.kind, e.fee_bypass])).toEqual([
+      ["0xb", "withdraw", 1], ["0xb", "deposit", 1], ["0xd", "deposit", 1], ["0xl", "deposit", 0], ["0xs", "swap", 0],
+    ]);
+    // One lookup, for the txs that hold a deposit or a withdrawal only.
+    const lookups = calls.filter((c) => c.sql.includes("tx_hash IN"));
+    expect(lookups).toHaveLength(1);
+    expect(lookups[0].binds).toEqual(["0xb", "0xd", "0xl"]);
+  });
+
+  it("skips the fee bypass lookup when the page holds no deposit or withdrawal", async () => {
+    const { db, calls } = fakeDb((sql) => {
+      if (sql.includes("FROM cache")) return null;
+      if (sql.includes("MAX(timestamp)")) return { t: 1 };
+      if (sql.includes("LIMIT")) return [{ tx_hash: "0xs", contract: V1_BASE_RESERVE, kind: "swap", token_in: USDT, token_out: USDC }];
+      return [];
+    });
+    const body = await (await handleClearV1Activity(db, new URL("https://x/api/clear-v1-activity"))).json() as { events: { fee_bypass: number }[] };
+    expect(body.events[0].fee_bypass).toBe(0);
+    expect(calls.some((c) => c.sql.includes("tx_hash IN"))).toBe(false);
   });
 
   it("caps limit at 200 and filters by kind", async () => {

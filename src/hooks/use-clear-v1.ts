@@ -74,6 +74,17 @@ export interface ClearV1Period {
   rebalanceCount: number;
   /** Absent from a Worker deployed before it existed. */
   rebalanceVolume?: number;
+  /**
+   * What Sève took on its own Base rebalances, at par, and the volume it rebalanced for it. An outside
+   * caller of rebalanceSwap is in revenue.rebalanceResult only. Absent from an older Worker.
+   */
+  mmFees?: number;
+  mmVolume?: number;
+  /**
+   * Deposits of one asset withdrawn as another in the same tx: conversions that skip swap(). Never in
+   * swapVolume. volume is what went in, fees what the treasury got. Absent from an older Worker.
+   */
+  feeBypass?: { txs: number; volume: number; fees: number };
   /** The window before this one; null when indexed history does not cover it whole. */
   previous?: { swapVolume: number; revenue: number; rebalanceVolume: number; mmFees?: number } | null;
   revenue: {
@@ -116,7 +127,7 @@ export interface ClearV1Overview {
   /** Rebalance fields are absent from a Worker deployed before they existed. */
   daily: {
     date: string; swapVolume: number; revenue: number; rebalanceVolume?: number; rebalanceCount?: number;
-    /** What the rebalancer made on Base rebalances, at par. Absent from a Worker deployed before it existed. */
+    /** What Sève made on its Base rebalances, at par. Absent from a Worker deployed before it existed. */
     mmFees?: number;
     /** What swappers paid, by recipient. Absent from a Worker deployed before it existed. */
     swapFees?: { lp: number; treasury: number; trader: number };
@@ -177,6 +188,8 @@ export interface ClearV1Event {
   volume_units: number | null;
   /** Swaps only: 1 when Kyber's executor charged a fee in the same tx. Absent from an older Worker. */
   via_kyber?: number | null;
+  /** 1 on each leg of a deposit and a withdrawal of two assets in one tx. Absent from an older Worker. */
+  fee_bypass?: number | null;
 }
 
 async function get<T>(path: string): Promise<T> {
