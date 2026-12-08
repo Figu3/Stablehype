@@ -314,6 +314,27 @@ export async function rpcGetReceiptWithLogs(rpcUrl: string, hash: string): Promi
   };
 }
 
+export interface RpcBalanceDiff {
+  pre: Record<string, { balance?: string }>;
+  post: Record<string, { balance?: string }>;
+}
+
+const isAccountMap = (v: unknown): v is RpcBalanceDiff["pre"] => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * The ETH balances a tx changed, from a prestateTracer diff. Code and storage are left out:
+ * with them one reply weighs hundreds of kilobytes. Throws instead of returning null.
+ */
+export async function rpcTraceBalanceDiff(rpcUrl: string, hash: string): Promise<RpcBalanceDiff> {
+  const r = await rpcCall<Partial<RpcBalanceDiff> | null>(rpcUrl, "debug_traceTransaction", [
+    hash, { tracer: "prestateTracer", tracerConfig: { diffMode: true, disableCode: true, disableStorage: true } },
+  ], 30_000);
+  if (!r || !isAccountMap(r.pre) || !isAccountMap(r.post)) {
+    throw new RpcError(`debug_traceTransaction: no balance diff for ${hash}`);
+  }
+  return { pre: r.pre, post: r.post };
+}
+
 const CHAINLINK_ETH_USD = "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419";
 const LATEST_ROUND_DATA = "0xfeaf968c";
 const CHAINLINK_ETH_USD_DECIMALS = 8;

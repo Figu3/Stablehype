@@ -100,9 +100,9 @@ export function ClearArb() {
       <div className="space-y-1.5 text-xs text-muted-foreground max-w-3xl">
         <p>
           <span className="text-foreground">Bot profit</span> is what the bot&apos;s own addresses hold more of at the end of each
-          transaction (WETH at the Chainlink price of that block, stablecoins and its IOU rebate at $1), less gas. It covers the
-          whole arbitrage, not only the Clear leg. A payment made to the block builder inside the transaction is not visible and
-          is not deducted.{pending > 0 && ` Profit is still being read for ${pending} of ${t.txs} transactions.`}
+          transaction (ETH and WETH at the Chainlink price of that block, stablecoins and its IOU rebate at $1), less gas. It covers
+          the whole arbitrage, not only the Clear leg. ETH the bot pays to the block builder inside the transaction leaves its
+          addresses, so it is not counted as profit.{pending > 0 && ` Profit is still being read for ${pending} of ${t.txs} transactions.`}
         </p>
         <p>
           <span className="text-foreground">Protocol</span> is the IOUs minted to the treasury and to liquidity providers on these

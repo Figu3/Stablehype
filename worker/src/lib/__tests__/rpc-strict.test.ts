@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { rpcGetLogsMulti, rpcGetTxStrict } from "../rpc";
+import { rpcGetLogsMulti, rpcGetTxStrict, rpcTraceBalanceDiff } from "../rpc";
 
 const reply = (body: unknown) =>
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body))));
@@ -18,5 +18,19 @@ describe("strict rpc", () => {
   it("throws when a tx is missing", async () => {
     reply({ jsonrpc: "2.0", id: 1, result: null });
     await expect(rpcGetTxStrict("u", "0xabc")).rejects.toThrow(/0xabc/);
+  });
+  it("returns the balances a tx changed, asked without code or storage", async () => {
+    const diff = { pre: { "0xa": { balance: "0x2" } }, post: { "0xa": { balance: "0x1" } } };
+    reply({ jsonrpc: "2.0", id: 1, result: diff });
+    await expect(rpcTraceBalanceDiff("u", "0xabc")).resolves.toEqual(diff);
+    const body = JSON.parse((vi.mocked(fetch).mock.calls[0][1] as RequestInit).body as string);
+    expect(body.method).toBe("debug_traceTransaction");
+    expect(body.params).toEqual(["0xabc", {
+      tracer: "prestateTracer", tracerConfig: { diffMode: true, disableCode: true, disableStorage: true },
+    }]);
+  });
+  it("throws when the trace is not a balance diff", async () => {
+    reply({ jsonrpc: "2.0", id: 1, result: { success: false, message: "gateway_timeout" } });
+    await expect(rpcTraceBalanceDiff("u", "0xabc")).rejects.toThrow(/0xabc/);
   });
 });
