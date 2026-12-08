@@ -131,6 +131,8 @@ export interface ClearV1Overview {
     mmFees?: number;
     /** What swappers paid, by recipient. Absent from a Worker deployed before it existed. */
     swapFees?: { lp: number; treasury: number; trader: number };
+    /** What went in through fee bypasses that day. Never in swapVolume. Absent from an older Worker. */
+    feeBypassVolume?: number;
   }[];
   dailyTvl: { date: string; grossTvl: number | null; netTvl: number | null }[];
   unknownReserves: string[];

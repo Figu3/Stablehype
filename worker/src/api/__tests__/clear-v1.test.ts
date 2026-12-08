@@ -206,6 +206,27 @@ describe("clear-v1 overview", () => {
     expect(body.periods[0].feeBypass.fees).toBeCloseTo(11.644876, 6);
   });
 
+  it("gives each day its fee bypass volume, apart from its swap volume", async () => {
+    const events = [
+      swap("0xa", day(0), 1000),
+      swap("0xb", day(0), 58_209.820577, { kind: "deposit", token_in: USDC, token_out: null, fee_token: USDC }),
+      swap("0xb", day(0), 58_233.119066, { kind: "withdraw", token_in: null, token_out: USDT, volume_token: USDT, fee_token: USDT }),
+      swap("0xd", day(1), 500, { kind: "deposit", token_in: USDC, token_out: null }), // an LP adding one asset
+    ];
+    const { db } = fakeDb((sql) => {
+      if (sql.includes("FROM cache")) return null;
+      if (sql.includes("FROM clear_v1_events") && sql.includes("kind IN")) return events;
+      return [];
+    });
+    const body = await (await handleClearV1Overview(db)).json() as {
+      daily: { date: string; swapVolume: number; feeBypassVolume: number }[];
+    };
+    const today = body.daily.find((d) => d.date === day(0))!;
+    expect(today.swapVolume).toBe(1000);
+    expect(today.feeBypassVolume).toBeCloseTo(58_209.820577, 6);
+    expect(body.daily.find((d) => d.date === day(1))!.feeBypassVolume).toBe(0);
+  });
+
   it("reports Sève's stake per reserve and the activity its Safes did", async () => {
     const SAFE = "0x7552b3764b5e34a4d15565836885daa50c35ab85";
     const reserve = (address: string, seveShares: number | null, netPar: number | null) => ({

@@ -55,6 +55,24 @@ export function feeBypassNote(p: ClearV1Period): string | null {
     + `not counted as swap volume, ${money(b.fees)} paid to the treasury`;
 }
 
+/**
+ * A day's bar on the volume chart: its swaps, and the fee bypasses stacked on them where they are
+ * shown. A bypass converts one asset into another through the reserve like a swap does, so it sits
+ * beside swap volume, as its own figure and never inside it.
+ */
+export function volumeBar(d: { swapVolume: number; feeBypassVolume?: number }, showBypass: boolean) {
+  const bypass = showBypass ? d.feeBypassVolume ?? 0 : 0;
+  return { swaps: d.swapVolume, bypass, total: d.swapVolume + bypass };
+}
+
+/** The line under the volume tile: the swaps, and the period's fee bypasses where they are shown. */
+export function volumeSub(p: ClearV1Period, showBypass: boolean): string {
+  const swaps = `${p.swapCount} ${p.swapCount === 1 ? "swap" : "swaps"}`;
+  const b = p.feeBypass;
+  if (!showBypass || !b || b.txs === 0) return swaps;
+  return `${swaps}, plus ${money(b.volume)} in ${b.txs} fee ${b.txs === 1 ? "bypass" : "bypasses"}`;
+}
+
 /** "2026-11-04" as "Nov 4". */
 export const shortDate = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });

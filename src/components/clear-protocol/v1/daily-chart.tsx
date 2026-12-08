@@ -1,9 +1,9 @@
 "use client";
 
-import { Bar, BarChart, LabelList, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, Cell, LabelList, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ClearV1Overview, ClearV1Period } from "@/hooks/use-clear-v1";
 import { IS_CONTROL_SITE } from "@/lib/site-mode";
-import { bps, inBps, mmFeesOf, money, shortDate } from "./helpers";
+import { bps, inBps, mmFeesOf, money, shortDate, volumeBar } from "./helpers";
 
 export type Metric = "volume" | "fees" | "avgFee" | "rebalances" | "mmFees";
 type Day = ClearV1Overview["daily"][number];
@@ -18,6 +18,16 @@ type FeePart = (typeof FEE_PARTS)[number]["key"];
 export type FeeSplit = Record<FeePart, number>;
 
 const sumSplit = (f: FeeSplit) => f.lp + f.treasury + f.trader;
+
+/** Fee bypasses on the volume chart: the amber of their note, stacked on the day's swaps. */
+export const BYPASS = { label: "Fee bypasses", color: "hsl(38 92% 60%)" } as const;
+
+/**
+ * True when the volume chart stacks fee bypasses on swaps: on the control center, like the note
+ * about them, and only over days that had one.
+ */
+export const showsBypass = (daily: Day[] | undefined, days: number) =>
+  IS_CONTROL_SITE && (daily ?? []).slice(-days).some((d) => volumeBar(d, true).bypass > 0);
 
 /** Swap fees of a period by recipient, in bps of swap volume. Null without volume. */
 export function periodFeeSplit(p: ClearV1Period): FeeSplit | null {
@@ -109,12 +119,18 @@ export const METRICS: {
 const LABEL_EVERY_BAR_UP_TO = 14;
 const TICK = { fontSize: 12, fill: "var(--muted-foreground)" };
 
-interface Row extends Partial<FeeSplit> { date: string; value: number; label: string; rebalanceCount?: number; split?: FeeSplit }
+interface Row extends Partial<FeeSplit> {
+  date: string; value: number; label: string; rebalanceCount?: number; split?: FeeSplit;
+  /** Fee bypasses stacked on the day's swaps, when the chart shows them. */
+  bypass?: number;
+}
 
-function ChartTooltip({ active, payload, series, format }: {
+function ChartTooltip({ active, payload, series, color, format }: {
   active?: boolean;
   payload?: { payload: Row }[];
   series: string;
+  /** The series' own colour, shown as a dot when another series is stacked on it. */
+  color: string;
   format: (v: number) => string;
 }) {
   const row = payload?.[0]?.payload;
@@ -131,7 +147,9 @@ function ChartTooltip({ active, payload, series, format }: {
   return (
     <div className="rounded-lg border border-border bg-card px-3 py-2 text-xs shadow-md">
       <p className="text-muted-foreground mb-1">{shortDate(row.date)}</p>
-      {line(series, format(row.value))}
+      {line(series, format(row.value), row.bypass !== undefined ? color : undefined)}
+      {row.bypass !== undefined && line(BYPASS.label, format(row.bypass), BYPASS.color)}
+      {row.bypass !== undefined && line("Both", format(row.value + row.bypass))}
       {row.split && FEE_PARTS.map((part) => line(part.label, bps(row.split![part.key]), part.color))}
       {row.rebalanceCount !== undefined && line("Rebalances", String(row.rebalanceCount))}
     </div>
@@ -143,19 +161,24 @@ export function DailyChart({ daily, metric, days }: { daily: Day[] | undefined; 
   const m = METRICS.find((x) => x.value === metric)!;
   const shown = (daily ?? []).slice(-days);
   const stacked = metric === "avgFee";
+  const withBypass = metric === "volume" && showsBypass(daily, days);
+  // The bar's height: with bypasses stacked on it, the day's swaps and bypasses together.
+  const height = (d: Day) => (withBypass ? volumeBar(d, true).total : m.pick(d) ?? 0);
 
   // An older Worker does not send the field at all: that is unknown, not zero.
   const unavailable = shown.length > 0 && shown.every((d) => m.pick(d) === undefined);
-  const peak = Math.max(0, ...shown.map((d) => m.pick(d) ?? 0));
+  const peak = Math.max(0, ...shown.map(height));
   const labelAll = shown.length <= LABEL_EVERY_BAR_UP_TO;
   const rows: Row[] = shown.map((d) => {
     const value = m.pick(d) ?? 0;
+    const top = height(d);
     const split = stacked ? dayFeeSplit(d) ?? undefined : undefined;
     return {
       date: d.date,
       value,
+      bypass: withBypass ? volumeBar(d, true).bypass : undefined,
       // On the bps chart the unit is in the title, and "16.25 bps" wraps above a narrow bar.
-      label: value > 0 && (labelAll || value === peak) ? (stacked ? value.toFixed(2) : m.format(value)) : "",
+      label: top > 0 && (labelAll || top === peak) ? (stacked ? top.toFixed(2) : m.format(top)) : "",
       rebalanceCount: metric === "rebalances" ? d.rebalanceCount : undefined,
       split,
       ...split,
@@ -176,22 +199,29 @@ export function DailyChart({ daily, metric, days }: { daily: Day[] | undefined; 
   }
   const bar = { maxBarSize: 44, isAnimationActive: false } as const;
   const top = <LabelList dataKey="label" position="top" fontSize={12} fill="var(--foreground)" />;
+  const ROUND: [number, number, number, number] = [3, 3, 0, 0];
   return (
     <ResponsiveContainer width="100%" height={208}>
-      <BarChart data={rows} margin={{ top: 20, right: 88, bottom: 0, left: 4 }}>
+      <BarChart data={rows} margin={{ top: 20, right: withBypass ? 112 : 88, bottom: 0, left: 4 }}>
         <XAxis dataKey="date" tickFormatter={shortDate} tick={TICK} axisLine={false} tickLine={false}
           interval="preserveStartEnd" minTickGap={28} />
         <YAxis tickFormatter={stacked ? (v: number) => `${v}` : money} tick={TICK} axisLine={false} tickLine={false} width={56} />
-        <Tooltip content={<ChartTooltip series={m.series} format={m.format} />} cursor={{ fill: "rgba(161, 161, 170, 0.1)" }} />
+        <Tooltip content={<ChartTooltip series={m.series} color={m.color} format={m.format} />} cursor={{ fill: "rgba(161, 161, 170, 0.1)" }} />
         <ReferenceLine y={average} stroke="var(--muted-foreground)" strokeDasharray="3 4" strokeOpacity={0.6}
-          label={{ value: `avg ${m.format(average)}`, position: "right", fontSize: 12, fill: "var(--muted-foreground)" }} />
+          label={{ value: `${withBypass ? "swap avg" : "avg"} ${m.format(average)}`, position: "right", fontSize: 12, fill: "var(--muted-foreground)" }} />
         {stacked ? FEE_PARTS.map((part, i) => (
           <Bar key={part.key} dataKey={part.key} stackId="fee" fill={part.color} {...bar}
             radius={i === FEE_PARTS.length - 1 ? [3, 3, 0, 0] : 0}>
             {i === FEE_PARTS.length - 1 && top}
           </Bar>
-        )) : (
-          <Bar dataKey="value" fill={m.color} radius={[3, 3, 0, 0]} {...bar}>{top}</Bar>
+        )) : withBypass ? [
+          // The swaps keep their rounded top on a day with no bypass over them.
+          <Bar key="value" dataKey="value" stackId="volume" fill={m.color} {...bar}>
+            {rows.map((r) => <Cell key={r.date} {...({ radius: r.bypass ? 0 : ROUND } as object)} />)}
+          </Bar>,
+          <Bar key="bypass" dataKey="bypass" stackId="volume" fill={BYPASS.color} fillOpacity={0.7} radius={ROUND} {...bar}>{top}</Bar>,
+        ] : (
+          <Bar dataKey="value" fill={m.color} radius={ROUND} {...bar}>{top}</Bar>
         )}
       </BarChart>
     </ResponsiveContainer>
