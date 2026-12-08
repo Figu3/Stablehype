@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  NATIVE_ETH, aggregateArb, botAddresses, dollarTokens, isBotTx, nativeFlow, netFlows, priceFlows, rebalancerMargin, type ArbSwap,
+  MEV_ADDRESSES, MEV_CTE, MEV_JSON, NATIVE_ETH, aggregateArb, botTxWhere, botAddresses, dollarTokens, isBotTx, nativeFlow, netFlows, priceFlows, rebalancerMargin, type ArbSwap,
 } from "../clear-v1-arb";
 import { V1_STATIC } from "@shared/lib/clear-v1-config";
 
@@ -125,6 +125,22 @@ describe("bot identity", () => {
   it("takes a self-calling sender for a bot, and not a user going through a router", () => {
     expect(isBotTx({ actor: null, tx_from: BOT, tx_to: BOT })).toBe(true);
     expect(isBotTx({ actor: BOT, tx_from: BOT, tx_to: "0x6131b5fae19ea4f9d964eac0408e4408b66337b5" })).toBe(false);
+  });
+});
+
+describe("bot tx query", () => {
+  // D1 allows 100 bound parameters a query. One "?" per tagged address in three IN lists passed
+  // that at 34 addresses and took /api/clear-v1-arb and the bot cron down (2026-12-08).
+  it("binds the tagged addresses once, however many there are", () => {
+    const sql = `${MEV_CTE} SELECT 1 FROM clear_v1_events e WHERE ${botTxWhere("e.")}`;
+    expect(sql.split("?").length - 1).toBe(1);
+    expect(JSON.parse(MEV_JSON)).toEqual(MEV_ADDRESSES);
+    expect(MEV_ADDRESSES.length * 3).toBeGreaterThan(100);
+  });
+  it("matches a self-calling sender or a tagged address on any of the three columns", () => {
+    expect(botTxWhere()).toBe(
+      "(tx_from = tx_to OR tx_from IN (SELECT a FROM mev) OR tx_to IN (SELECT a FROM mev) OR actor IN (SELECT a FROM mev))");
+    expect(botTxWhere("e.")).toContain("e.actor IN (SELECT a FROM mev)");
   });
 });
 

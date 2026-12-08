@@ -1,6 +1,6 @@
 import { fetchEthPriceChainlink, rpcGetReceiptWithLogs, rpcTraceBalanceDiff } from "../lib/rpc";
 import { loadRegistry } from "../lib/clear-v1-registry";
-import { MEV_ADDRESSES, NATIVE_ETH, botAddresses, dollarTokens, isBotTx, nativeFlow, netFlows, priceFlows } from "../lib/clear-v1-arb";
+import { MEV_CTE, MEV_JSON, NATIVE_ETH, botAddresses, botTxWhere, dollarTokens, isBotTx, nativeFlow, netFlows, priceFlows } from "../lib/clear-v1-arb";
 
 /**
  * Read what each bot swap tx left its bot with, into clear_v1_bot_txs. There is no cursor: the
@@ -23,17 +23,16 @@ interface Pending {
 export async function syncClearV1BotTxs(db: D1Database, rpcUrl: string | null): Promise<void> {
   if (!rpcUrl) throw new Error("[clear-v1-bot-txs] ROUTEMESH_RPC_URL missing");
 
-  const marks = MEV_ADDRESSES.map(() => "?").join(", ");
-  // The SQL mirrors v1EventTag: a known bot address, or a sender that called itself.
   const rows = await db
     .prepare(
-      `SELECT e.tx_hash, MIN(e.block_number) block_number, MIN(e.timestamp) timestamp, e.actor, e.tx_from, e.tx_to
+      `${MEV_CTE}
+       SELECT e.tx_hash, MIN(e.block_number) block_number, MIN(e.timestamp) timestamp, e.actor, e.tx_from, e.tx_to
        FROM clear_v1_events e LEFT JOIN clear_v1_bot_txs b ON b.tx_hash = e.tx_hash
        WHERE e.kind = 'swap' AND b.tx_hash IS NULL AND e.tx_from IS NOT NULL
-         AND (e.tx_from = e.tx_to OR e.tx_from IN (${marks}) OR e.tx_to IN (${marks}) OR e.actor IN (${marks}))
+         AND ${botTxWhere("e.")}
        GROUP BY e.tx_hash ORDER BY block_number DESC LIMIT ?`
     )
-    .bind(...MEV_ADDRESSES, ...MEV_ADDRESSES, ...MEV_ADDRESSES, MAX_TXS_PER_RUN)
+    .bind(MEV_JSON, MAX_TXS_PER_RUN)
     .all<Pending>();
   const pending = rows.results.filter(isBotTx);
   if (pending.length === 0) return;
