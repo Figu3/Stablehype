@@ -73,6 +73,29 @@ export function volumeSub(p: ClearV1Period, showBypass: boolean): string {
   return `${swaps}, plus ${money(b.volume)} in ${b.txs} fee ${b.txs === 1 ? "bypass" : "bypasses"}`;
 }
 
+/** A window of the activity panel: a count of UTC days ending today, or everything indexed. */
+export type ActivityWindow = number | "all";
+
+/**
+ * The window's name. Every window is made of whole UTC days and ends with today, so the 1-day one
+ * is today since 00:00 UTC, never the last 24 hours: it is named for that, so it is not read
+ * against a rolling 24 hours elsewhere.
+ */
+export const windowLabel = (w: ActivityWindow) => (w === "all" ? "All time" : w === 1 ? "Today" : `${w}D`);
+
+/** A tile's label for a metric: "7D volume", "Today's MM fees". */
+export function tileLabel(w: ActivityWindow, metric: string): string {
+  const name = metric.replace(/^[A-Z][a-z]/, (s) => s.toLowerCase());
+  return w === 1 ? `Today's ${name}` : `${windowLabel(w)} ${name}`;
+}
+
+/** What a window's change is measured against. */
+export const priorLabel = (days: number) => (days === 1 ? "vs yesterday" : `vs prior ${days}d`);
+
+/** Where the window's days start, said once beside the switch. */
+export const windowCaption = (w: ActivityWindow) =>
+  w === 1 ? "Since 00:00 UTC, not the last 24 hours" : w === "all" ? "UTC days" : "UTC days, today included";
+
 /** "2026-11-04" as "Nov 4". */
 export const shortDate = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
