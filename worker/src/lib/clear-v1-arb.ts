@@ -25,6 +25,16 @@ export const MEV_ADDRESSES: string[] = Object.entries(V1_KNOWN_ACTORS)
   .filter(([, tag]) => tag.kind === "mev").map(([a]) => a);
 const MEV_SET = new Set(MEV_ADDRESSES);
 
+/**
+ * The tagged bot addresses for a query, bound once as a JSON array read by this CTE. D1 allows
+ * 100 bound parameters a query: one "?" per address in three IN lists passed that at 34 addresses.
+ */
+export const MEV_CTE = "WITH mev(a) AS (SELECT value FROM json_each(?))";
+export const MEV_JSON = JSON.stringify(MEV_ADDRESSES);
+/** The SQL twin of v1EventTag's `mev`: a sender that called itself, or a tagged address. Needs MEV_CTE. */
+export const botTxWhere = (prefix = "") =>
+  `(${prefix}tx_from = ${prefix}tx_to OR ${prefix}tx_from IN (SELECT a FROM mev) OR ${prefix}tx_to IN (SELECT a FROM mev) OR ${prefix}actor IN (SELECT a FROM mev))`;
+
 export const isBotTx = (e: { actor: string | null; tx_from: string | null; tx_to: string | null }) =>
   v1EventTag(e.actor, e.tx_from, e.tx_to)?.kind === "mev";
 
