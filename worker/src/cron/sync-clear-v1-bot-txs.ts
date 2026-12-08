@@ -1,6 +1,6 @@
-import { fetchEthPriceChainlink, rpcGetReceiptWithLogs } from "../lib/rpc";
+import { fetchEthPriceChainlink, rpcGetReceiptWithLogs, rpcTraceBalanceDiff } from "../lib/rpc";
 import { loadRegistry } from "../lib/clear-v1-registry";
-import { MEV_ADDRESSES, botAddresses, dollarTokens, isBotTx, netFlows, priceFlows } from "../lib/clear-v1-arb";
+import { MEV_ADDRESSES, NATIVE_ETH, botAddresses, dollarTokens, isBotTx, nativeFlow, netFlows, priceFlows } from "../lib/clear-v1-arb";
 
 /**
  * Read what each bot swap tx left its bot with, into clear_v1_bot_txs. There is no cursor: the
@@ -8,8 +8,8 @@ import { MEV_ADDRESSES, botAddresses, dollarTokens, isBotTx, netFlows, priceFlow
  * V1_KNOWN_ACTORS backfills that bot by itself. A failure throws and the tx is retried next tick.
  */
 
-// Two RPC calls per tx, on the Worker's shared subrequest budget.
-const MAX_TXS_PER_RUN = 15;
+// Three RPC calls per tx, on the Worker's shared subrequest budget.
+const MAX_TXS_PER_RUN = 10;
 
 interface Pending {
   tx_hash: string;
@@ -45,15 +45,20 @@ export async function syncClearV1BotTxs(db: D1Database, rpcUrl: string | null): 
      VALUES (?,?,?,?,?,?,?,?,?)`
   );
   for (const tx of pending) {
-    const [receipt, ethUsd] = await Promise.all([
+    const [receipt, ethUsd, diff] = await Promise.all([
       rpcGetReceiptWithLogs(rpcUrl, tx.tx_hash),
       fetchEthPriceChainlink(rpcUrl, tx.block_number),
+      rpcTraceBalanceDiff(rpcUrl, tx.tx_hash),
     ]);
-    const flows = netFlows(receipt.logs, botAddresses(tx));
+    const own = botAddresses(tx);
+    const gasWei = BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice);
+    const flows = netFlows(receipt.logs, own);
+    const eth = nativeFlow(diff, own, gasWei);
+    if (eth !== 0n) flows[NATIVE_ETH] = eth;
     const { grossUsd, unpriced } = priceFlows(flows, dollars, ethUsd);
     await stmt.bind(
       tx.tx_hash, tx.tx_from.toLowerCase(), tx.block_number, tx.timestamp, ethUsd,
-      (receipt.gasUsed * receipt.effectiveGasPrice) / 1e18, grossUsd,
+      Number(gasWei) / 1e18, grossUsd,
       JSON.stringify(Object.fromEntries(Object.entries(flows).map(([t, v]) => [t, v.toString()]))), unpriced,
     ).run();
   }

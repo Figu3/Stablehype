@@ -4,14 +4,19 @@ import { V1_KNOWN_ACTORS, v1EventTag, type V1Registry } from "@shared/lib/clear-
  * What arb bots make on Clear V1, and what Clear makes on them.
  *
  * A bot's tx buys the cheap stablecoin elsewhere, sells it to Clear and swaps what is left into
- * WETH, so its profit is what its own addresses hold more of at the end of the tx, less gas.
- * That is read from the receipt's Transfer logs. ETH sent to the block builder inside the tx
- * is not in a receipt, so a bot that tips that way shows a profit that is too high.
+ * ETH, most of which it pays to the block builder. Its profit is what its own addresses hold
+ * more of at the end of the tx, less gas: tokens from the receipt's Transfer logs, WETH wrapped
+ * and unwrapped (WETH9 emits Deposit and Withdrawal, no Transfer), and ETH from the tx's balance
+ * diff trace. ETH paid to the builder leaves the bot's addresses, so it is not profit.
  */
 
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
 const WETH_DECIMALS = 18;
+const WETH_DEPOSIT_TOPIC = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c";
+const WETH_WITHDRAWAL_TOPIC = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
+/** Key of the ETH a bot's addresses gained, next to the token addresses of a tx's flows. */
+export const NATIVE_ETH = "eth";
 /** $1 stablecoins a bot can end with that Clear does not list. */
 const EXTRA_STABLES: Record<string, number> = { "0x6b175474e89094c44da98b954eedeac495271d0f": 18 }; // DAI
 const BPS = 10_000;
@@ -23,10 +28,17 @@ const MEV_SET = new Set(MEV_ADDRESSES);
 export const isBotTx = (e: { actor: string | null; tx_from: string | null; tx_to: string | null }) =>
   v1EventTag(e.actor, e.tx_from, e.tx_to)?.kind === "mev";
 
-/** The bot's own addresses in a tx: the sender, plus its contract when that is a known bot address. */
+/**
+ * The bot's own addresses in a tx: the sender, plus its contract when that is a known bot address.
+ * A tagged bot sender that calls a contract with no tag at all is calling a contract of its own:
+ * these operators deploy a new one every few days, and a tagged router is not theirs.
+ */
 export function botAddresses(e: { actor: string | null; tx_from: string; tx_to: string | null }): string[] {
-  const out = new Set([e.tx_from.toLowerCase()]);
+  const from = e.tx_from.toLowerCase();
+  const out = new Set([from]);
   for (const a of [e.tx_to, e.actor]) if (a && MEV_SET.has(a.toLowerCase())) out.add(a.toLowerCase());
+  const to = e.tx_to?.toLowerCase();
+  if (to && MEV_SET.has(from) && !V1_KNOWN_ACTORS[to]) out.add(to);
   return [...out];
 }
 
@@ -38,17 +50,43 @@ export function netFlows(
 ): Record<string, bigint> {
   const own = new Set(addresses.map((a) => a.toLowerCase()));
   const net = new Map<string, bigint>();
+  const add = (token: string, amount: bigint) => net.set(token, (net.get(token) ?? 0n) + amount);
   for (const l of logs) {
-    // Three topics: an ERC-721 Transfer has four, and is not an amount.
-    if (l.topics[0] !== TRANSFER_TOPIC || l.topics.length !== 3) continue;
-    const from = own.has(topicAddress(l.topics[1]));
-    const to = own.has(topicAddress(l.topics[2]));
-    if (from === to) continue;
-    const amount = l.data === "0x" ? 0n : BigInt(l.data);
     const token = l.address.toLowerCase();
-    net.set(token, (net.get(token) ?? 0n) + (to ? amount : -amount));
+    const amount = l.data === "0x" ? 0n : BigInt(l.data);
+    // Three topics: an ERC-721 Transfer has four, and is not an amount.
+    if (l.topics[0] === TRANSFER_TOPIC && l.topics.length === 3) {
+      const from = own.has(topicAddress(l.topics[1]));
+      const to = own.has(topicAddress(l.topics[2]));
+      if (from !== to) add(token, to ? amount : -amount);
+    } else if (token === WETH && l.topics.length === 2 && own.has(topicAddress(l.topics[1]))) {
+      if (l.topics[0] === WETH_DEPOSIT_TOPIC) add(token, amount);
+      else if (l.topics[0] === WETH_WITHDRAWAL_TOPIC) add(token, -amount);
+    }
   }
   return Object.fromEntries([...net].filter(([, v]) => v !== 0n));
+}
+
+/** A prestateTracer diff: `pre` holds each changed account as it was, `post` only the fields that changed. */
+export interface BalanceDiff {
+  pre: Record<string, { balance?: string }>;
+  post: Record<string, { balance?: string }>;
+}
+
+/**
+ * Wei of ETH `addresses` gained over a tx. `gasWei`, what the sender paid for gas, is added
+ * back: gas is counted apart. An account in `pre` and not in `post` was destroyed, so it ends at 0.
+ */
+export function nativeFlow(diff: BalanceDiff, addresses: string[], gasWei: bigint): bigint {
+  let net = gasWei;
+  for (const a of new Set(addresses.map((x) => x.toLowerCase()))) {
+    const pre = diff.pre[a];
+    const post = diff.post[a];
+    const before = BigInt(pre?.balance ?? "0x0");
+    const after = pre && !post ? 0n : BigInt(post?.balance ?? pre?.balance ?? "0x0");
+    net += after - before;
+  }
+  return net;
 }
 
 /** Decimals of the tokens counted at $1: Clear's stablecoins and their IOUs at face value, never an LP token. */
@@ -65,7 +103,7 @@ export function priceFlows(flows: Record<string, bigint>, dollars: Record<string
   let grossUsd = 0;
   let unpriced = 0;
   for (const [token, raw] of Object.entries(flows)) {
-    if (token === WETH) grossUsd += (Number(raw) / 10 ** WETH_DECIMALS) * ethUsd;
+    if (token === WETH || token === NATIVE_ETH) grossUsd += (Number(raw) / 10 ** WETH_DECIMALS) * ethUsd;
     else if (dollars[token] !== undefined) grossUsd += Number(raw) / 10 ** dollars[token];
     else unpriced++;
   }

@@ -348,6 +348,10 @@ export const V1_KNOWN_ACTORS: Record<string, ActorTag> = {
   // calling EOA is tagged too: the next one will be matched on tx_from.
   "0x0000000076db394b8d1c1f21e1a8b3e8e95a393f": { label: "Arb bot", kind: "mev" },
   "0x747f1f72d09605ad65d716e9b09983efdc5b4da3": { label: "Arb bot", kind: "mev" },
+  // Its fourth contract, live since 2026-12-07: a Morpho flash of USDT, USDT to USDC on Clear and
+  // Uniswap v3, USDC to USDS through Sky's PSM, closed on v4, the gain unwrapped and paid to the
+  // builder as ETH (tx 0x5322f157).
+  "0x00000000b9261c6247d5fce896eb13016f9a1fd4": { label: "Arb bot", kind: "mev" },
   // Unverified contract deployed 2026-11-28 by EOA 0xbe866376…, which also deployed 0x2819bac7 above
   // and is the only caller of both. A multi-venue arb bot: on Clear it borrows USDT from Metric's
   // USDC/USDT pool 0xaef2ad7a…, Uniswap v4/v3 or a CL pool, sells it for USDC, redeems the iouUSDT, repays

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { aggregateArb, botAddresses, dollarTokens, isBotTx, netFlows, priceFlows, rebalancerMargin, type ArbSwap } from "../clear-v1-arb";
+import {
+  NATIVE_ETH, aggregateArb, botAddresses, dollarTokens, isBotTx, nativeFlow, netFlows, priceFlows, rebalancerMargin, type ArbSwap,
+} from "../clear-v1-arb";
 import { V1_STATIC } from "@shared/lib/clear-v1-config";
 
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -13,10 +15,21 @@ const POOL = "0xe0554a476a092703abdb3ef35c80e0d76d32939f";
 const C0FFEE_EOA = "0xc0ffeebabe5d496b2dde509f9fa189c25cf29671";
 const C0FFEE_CONTRACT = "0xe08d97e151473a848c3d9ca3f323cb720472d015";
 
+const KYBER_ROUTER = "0x6131b5fae19ea4f9d964eac0408e4408b66337b5";
+const TAGGED_BOT_EOA = "0x747f1f72d09605ad65d716e9b09983efdc5b4da3";
+const NEW_BOT_CONTRACT = "0x00000000000000000000000000000000000b0751";
+const BUILDER = "0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97";
+const WETH_DEPOSIT = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c";
+const WETH_WITHDRAWAL = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
+
 const topic = (a: string) => "0x" + a.slice(2).padStart(64, "0");
 const transfer = (token: string, from: string, to: string, amount: bigint) => ({
   address: token, topics: [TRANSFER, topic(from), topic(to)], data: "0x" + amount.toString(16).padStart(64, "0"),
 });
+const wrap = (event: string, who: string, amount: bigint) => ({
+  address: WETH, topics: [event, topic(who)], data: "0x" + amount.toString(16).padStart(64, "0"),
+});
+const hex = (n: bigint) => "0x" + n.toString(16);
 const dollars = dollarTokens(V1_STATIC);
 
 // Tx 0xfbf582a7…: 5,933.443103 USDT in, 5,927.740004 USDC out, 1.641825 iouUSDT minted.
@@ -42,7 +55,50 @@ describe("netFlows", () => {
   });
 });
 
+describe("netFlows with WETH wraps", () => {
+  // Tx 0x5322f157…: the bot wraps 0.003545843967567059 ETH and unwraps 0.003073548659274079 to pay the builder.
+  it("counts the WETH the bot wraps and unwraps, which emit no Transfer", () => {
+    const flows = netFlows([
+      wrap(WETH_DEPOSIT, BOT, 3545843967567059n),
+      wrap(WETH_WITHDRAWAL, BOT, 3073548659274079n),
+    ], [BOT]);
+    expect(flows).toEqual({ [WETH]: 472295308292980n });
+  });
+  it("ignores a wrap by another address and a Deposit event of another contract", () => {
+    const other = { ...wrap(WETH_DEPOSIT, BOT, 5n), address: USDC };
+    expect(netFlows([wrap(WETH_DEPOSIT, POOL, 7n), other], [BOT])).toEqual({});
+  });
+});
+
+describe("nativeFlow", () => {
+  const GAS = 422318907329173n;
+  it("is zero when the sender only paid gas and the unwrapped ETH went to the builder", () => {
+    const diff = {
+      pre: { [TAGGED_BOT_EOA]: { balance: hex(10n ** 17n) }, [BUILDER]: { balance: hex(5n) } },
+      post: { [TAGGED_BOT_EOA]: { balance: hex(10n ** 17n - GAS) }, [BUILDER]: { balance: hex(5n + 3073548659274079n) } },
+    };
+    expect(nativeFlow(diff, [TAGGED_BOT_EOA, NEW_BOT_CONTRACT], GAS)).toBe(0n);
+  });
+  it("counts the ETH a bot address keeps, gas apart", () => {
+    const diff = {
+      pre: { [BOT]: { balance: hex(10n ** 17n) } },
+      post: { [BOT]: { balance: hex(10n ** 17n - GAS + 2n * 10n ** 15n) } },
+    };
+    expect(nativeFlow(diff, [BOT], GAS)).toBe(2n * 10n ** 15n);
+  });
+  it("counts ETH landing on an address the tx created, and reads an unchanged balance as zero", () => {
+    const diff = {
+      pre: { [BOT]: { balance: hex(9n) } },
+      post: { [BOT]: {}, [NEW_BOT_CONTRACT]: { balance: hex(4n) } },
+    };
+    expect(nativeFlow(diff, [BOT, NEW_BOT_CONTRACT], 0n)).toBe(4n);
+  });
+});
+
 describe("priceFlows", () => {
+  it("prices the ETH a bot kept at the ETH price", () => {
+    expect(priceFlows({ [NATIVE_ETH]: 10n ** 15n }, dollars, 3000)).toEqual({ grossUsd: 3, unpriced: 0 });
+  });
   it("prices WETH at the ETH price and stablecoins and IOUs at $1", () => {
     const r = priceFlows({ [WETH]: 10n ** 15n, [IOU_USDT]: 1_500_000n, [USDT]: -1n }, dollars, 3000);
     expect(r.grossUsd).toBeCloseTo(3 + 1.5 - 0.000001, 9);
@@ -57,6 +113,14 @@ describe("bot identity", () => {
   it("counts the known contract of a known bot, not a router", () => {
     expect(botAddresses({ actor: C0FFEE_CONTRACT, tx_from: C0FFEE_EOA, tx_to: C0FFEE_CONTRACT })).toEqual([C0FFEE_EOA, C0FFEE_CONTRACT]);
     expect(botAddresses({ actor: "0x0c431a85fdfedccf63692d47f34cce4db17566aa", tx_from: BOT, tx_to: BOT })).toEqual([BOT]);
+  });
+  it("counts the untagged contract a tagged bot sender calls, since that bot deploys new ones", () => {
+    expect(botAddresses({ actor: NEW_BOT_CONTRACT, tx_from: TAGGED_BOT_EOA, tx_to: NEW_BOT_CONTRACT }))
+      .toEqual([TAGGED_BOT_EOA, NEW_BOT_CONTRACT]);
+  });
+  it("does not count a tagged router a bot sender calls, nor an untagged contract an untagged sender calls", () => {
+    expect(botAddresses({ actor: null, tx_from: C0FFEE_EOA, tx_to: KYBER_ROUTER })).toEqual([C0FFEE_EOA]);
+    expect(botAddresses({ actor: null, tx_from: BOT, tx_to: NEW_BOT_CONTRACT })).toEqual([BOT]);
   });
   it("takes a self-calling sender for a bot, and not a user going through a router", () => {
     expect(isBotTx({ actor: null, tx_from: BOT, tx_to: BOT })).toBe(true);
