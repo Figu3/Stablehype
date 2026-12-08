@@ -4,12 +4,12 @@ import { useState } from "react";
 import type { ClearV1Overview, ClearV1Period } from "@/hooks/use-clear-v1";
 import { BYPASS, DailyChart, FEE_PARTS, METRICS, percent, periodFeeSplit, showsBypass, type Metric } from "./daily-chart";
 import { IS_CONTROL_SITE } from "@/lib/site-mode";
-import { bps, feeBypassNote, inBps, mmFeesOf, money, volumeSub } from "./helpers";
+import { bps, feeBypassNote, inBps, mmFeesOf, money, priorLabel, tileLabel, volumeSub, windowCaption, windowLabel } from "./helpers";
 import { OriginSplit } from "./origin-split";
 import { Segmented } from "./segmented";
 
 const RANGES = [
-  { value: 1, label: "1D" },
+  { value: 1, label: windowLabel(1) },
   { value: 7, label: "7D" },
   { value: 30, label: "30D" },
   { value: 90, label: "90D" },
@@ -68,7 +68,7 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
   const [metric, setMetric] = useState<Metric>("volume");
   const all = range === "all";
   const period = all ? overview?.allTime : overview?.periods.find((p) => p.days === range);
-  const span = all ? "All time" : `${range}D`;
+  const span = windowLabel(range);
   const m = METRICS.find((x) => x.value === metric)!;
   const split = period ? periodFeeSplit(period) : null;
   const days = all ? Infinity : range;
@@ -84,7 +84,10 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
     <div className="rounded-xl border bg-card p-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold">Activity</h2>
-        <Segmented value={range} onChange={setRange} options={RANGES} label="Period" />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="text-xs text-muted-foreground">{windowCaption(range)}</span>
+          <Segmented value={range} onChange={setRange} options={RANGES} label="Period" />
+        </div>
       </div>
 
       <div className={`grid grid-cols-1 sm:grid-cols-2 gap-2 ${METRICS.length === 5 ? "lg:grid-cols-5" : "lg:grid-cols-4"}`} role="group" aria-label="Chart metric">
@@ -97,7 +100,7 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
               className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${on ? ACTIVE[opt.value] : "border-border hover:bg-muted/50"}`}>
               <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                 <span className={`h-2 w-2 rounded-full ${DOT[opt.value]}`} aria-hidden />
-                {span} {opt.label.replace(/^[A-Z][a-z]/, (s) => s.toLowerCase())}
+                {tileLabel(range, opt.label)}
               </span>
               {loading ? (
                 <span className="mt-1 block h-7 w-20 bg-muted/50 rounded animate-pulse" />
@@ -106,7 +109,7 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
                   <span className="text-xl font-semibold tabular-nums">{headline ?? "-"}</span>
                   {delta && (
                     <span className={`text-xs tabular-nums ${delta.startsWith("+") ? "text-emerald-500" : delta.startsWith("-") ? "text-rose-500" : "text-muted-foreground"}`}>
-                      {delta} <span className="text-muted-foreground">vs prior {range}d</span>
+                      {delta} <span className="text-muted-foreground">{all ? "" : priorLabel(range)}</span>
                     </span>
                   )}
                 </span>
