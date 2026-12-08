@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import type { ClearV1Overview, ClearV1Period } from "@/hooks/use-clear-v1";
-import { DailyChart, FEE_PARTS, METRICS, percent, periodFeeSplit, type Metric } from "./daily-chart";
+import { BYPASS, DailyChart, FEE_PARTS, METRICS, percent, periodFeeSplit, showsBypass, type Metric } from "./daily-chart";
 import { IS_CONTROL_SITE } from "@/lib/site-mode";
-import { bps, feeBypassNote, inBps, mmFeesOf, money } from "./helpers";
+import { bps, feeBypassNote, inBps, mmFeesOf, money, volumeSub } from "./helpers";
 import { OriginSplit } from "./origin-split";
 import { Segmented } from "./segmented";
 
@@ -41,7 +41,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** The line under a tile's figure: what the figure is made of. */
 function sub(metric: Metric, p: ClearV1Period): string {
-  if (metric === "volume") return plural(p.swapCount, "swap");
+  if (metric === "volume") return volumeSub(p, IS_CONTROL_SITE);
   if (metric === "fees") return "Kept by LPs and treasury";
   if (metric === "mmFees") {
     const volume = p.mmVolume ?? p.rebalanceVolume;
@@ -77,6 +77,8 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
     ? period.rebalanceVolume / period.swapVolume : null;
   // Abuse of the single-asset path is for the control center, like what the market maker earns.
   const bypass = IS_CONTROL_SITE && period ? feeBypassNote(period) : null;
+  // The volume chart stacks them on the swaps over the days it shows.
+  const stackBypass = metric === "volume" && showsBypass(overview?.daily, days);
 
   return (
     <div className="rounded-xl border bg-card p-4 space-y-4">
@@ -117,7 +119,21 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
 
       <div>
         <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <h3 className="text-sm font-medium text-muted-foreground">{m.title}</h3>
+          <h3 className="text-sm font-medium text-muted-foreground">{stackBypass ? `${m.title} and fee bypasses` : m.title}</h3>
+          {stackBypass && period && (
+            <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              {[
+                { label: m.series, color: m.color, value: period.swapVolume },
+                { label: BYPASS.label, color: BYPASS.color, value: period.feeBypass?.volume },
+              ].map((part) => (
+                <li key={part.label} className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full" style={{ background: part.color }} aria-hidden />
+                  {part.label}
+                  {part.value !== undefined && <span className="tabular-nums text-foreground">{money(part.value)}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
           {metric === "avgFee" && split && (
             <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
               {FEE_PARTS.map((part) => (

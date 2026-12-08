@@ -208,6 +208,8 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
         rebalanceCount: rebalances.length,
         // What Sève took out of Base at par: the redemption haircut swaps left in it.
         mmFees: mm(day).mmFees,
+        // What went in through fee bypasses that day. Never part of swapVolume.
+        feeBypassVolume: computeFeeBypass(day, prices).volume,
       };
     });
 
