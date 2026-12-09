@@ -209,6 +209,9 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
         revenue: revenue.total,
         // What swappers paid, by who received it. The trader share is a rebate, so it is not in revenue.
         swapFees: { lp: revenue.swapLp, treasury: revenue.swapTreasury, trader: revenue.traderRebate },
+        // The rest of revenue: the treasury's cut of single-asset deposits and withdrawals, and LP flash loan fees.
+        singleAssetFees: revenue.singleAssetTreasury,
+        flashLpFees: revenue.flashLp,
         // One event per rebalance, so the per-event sum is the volume moved.
         rebalanceVolume: computeVolume(rebalances, prices).reserveLegVolume,
         rebalanceCount: rebalances.length,

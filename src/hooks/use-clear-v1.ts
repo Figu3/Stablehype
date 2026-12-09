@@ -136,6 +136,10 @@ export interface ClearV1Overview {
     mmFees?: number;
     /** What swappers paid, by recipient. Absent from a Worker deployed before it existed. */
     swapFees?: { lp: number; treasury: number; trader: number };
+    /** The treasury's cut of single-asset deposits and withdrawals. Absent from an older Worker. */
+    singleAssetFees?: number;
+    /** LP fees on flash loans. Absent from an older Worker. */
+    flashLpFees?: number;
     /** What went in through fee bypasses that day. Never in swapVolume. Absent from an older Worker. */
     feeBypassVolume?: number;
   }[];
