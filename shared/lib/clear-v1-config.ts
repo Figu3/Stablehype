@@ -364,6 +364,18 @@ export const V1_KNOWN_ACTORS: Record<string, ActorTag> = {
   // to BuilderNet as ETH (tx 0xd735bff7). The EOA is tagged so its next contract is matched on tx_from.
   "0x2b66a829e1d7fb12852f98e5ed745a0414e6bc91": { label: "Arb bot", kind: "mev" },
   "0x5b7fa86ee7df2df224868f75de357686aa4e718b": { label: "Arb bot", kind: "mev" },
+  // Unverified contracts deployed by EOA 0xd90a0eaa…6630, the first on 2026-12-06 and its replacement on
+  // 2026-12-08, called by four executor EOAs that the deployer set and funded. On Clear it only calls
+  // rebalanceSwap, in either direction: it takes USDT at the redemption price inside a Uniswap v4
+  // flash cycle and sells it at market, on 2026-12-09 to Metric's USDC/USDT pool 0xaef2ad7a… (tx
+  // 0xa6eab886). No swap, so it is not on the Arb page. The executors are tagged so its next
+  // contract is matched on tx_from.
+  "0x800c715a9d1798e9131db2592fb50f2476980149": { label: "Arb bot", kind: "mev" },
+  "0xb9114302d5b0440aeafc0cb9566aeaa6ad5621da": { label: "Arb bot", kind: "mev" },
+  "0x141906b91802a0116daa2cf0b3c2289dbf96941e": { label: "Arb bot", kind: "mev" },
+  "0x17a29f098475ec5ea6f45a62aace90ed64523840": { label: "Arb bot", kind: "mev" },
+  "0xb3989ce97e4e732313739766feb2bbc374a8758f": { label: "Arb bot", kind: "mev" },
+  "0xe520c14cda99f0f76493fa776db595511eab38ae": { label: "Arb bot", kind: "mev" },
   // Integrated aggregators, matched on tx_to: the swapper is the user's EOA, the actor is the Clear router.
   ...Object.fromEntries(Object.entries(V1_INTEGRATIONS).map(([a, label]) => [a, { label, kind: "aggregator" as const }])),
   // Pimlico bundler EOA (identified by Figue, 2026-11-17): it pays the gas of an ERC-4337 user
