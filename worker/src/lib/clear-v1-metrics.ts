@@ -134,6 +134,15 @@ export function computeFeeBypass(events: MetricEvent[], prices: BlpPrices) {
   return { txs: txs.size, volume, fees };
 }
 
+/**
+ * A rebalance that Sève, the market maker, did not make. rebalanceSwap is open to anyone and trades
+ * at the redemption price in either direction, so an outside caller converts through it with no
+ * swap fee, and Sève earns nothing on it. `own` holds Sève's Safes: a Safe shows up as the actor,
+ * an EOA as tx_from.
+ */
+export const isOutsideRebalance = (e: { kind: string; actor?: string | null; tx_from?: string | null }, own: ReadonlySet<string>) =>
+  e.kind === "rebalance" && !own.has(e.actor ?? "") && !own.has(e.tx_from ?? "");
+
 const MIN_APR_DAYS = 3;
 const YEAR_DAYS = 365;
 

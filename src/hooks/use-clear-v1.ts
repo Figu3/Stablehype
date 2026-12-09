@@ -85,6 +85,11 @@ export interface ClearV1Period {
    * swapVolume. volume is what went in, fees what the treasury got. Absent from an older Worker.
    */
   feeBypass?: { txs: number; volume: number; fees: number };
+  /**
+   * Rebalances that Sève did not make: rebalanceSwap is open to anyone, at the redemption price in
+   * either direction, so these convert with no swap fee and no MM fee. Absent from an older Worker.
+   */
+  outsideRebalance?: { count: number; volume: number };
   /** The window before this one; null when indexed history does not cover it whole. */
   previous?: { swapVolume: number; revenue: number; rebalanceVolume: number; mmFees?: number } | null;
   revenue: {
@@ -192,6 +197,8 @@ export interface ClearV1Event {
   via_kyber?: number | null;
   /** 1 on each leg of a deposit and a withdrawal of two assets in one tx. Absent from an older Worker. */
   fee_bypass?: number | null;
+  /** 1 on a rebalance that Sève's Safes did not make. Absent from an older Worker. */
+  outside_rebalance?: number | null;
 }
 
 async function get<T>(path: string): Promise<T> {

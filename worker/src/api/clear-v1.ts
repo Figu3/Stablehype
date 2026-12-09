@@ -1,5 +1,5 @@
 import { getCache, getLastBlock } from "../lib/db";
-import { computeBurnPerHour, computeFeeBypass, computeLpApr, computeNavApr, computeRevenue, computeRunway, computeTvl, computeVolume, feeBypassKeys, isFeeBypassLeg, percentile, type BlpPrices, type MetricEvent } from "../lib/clear-v1-metrics";
+import { computeBurnPerHour, computeFeeBypass, computeLpApr, computeNavApr, computeRevenue, computeRunway, computeTvl, computeVolume, feeBypassKeys, isFeeBypassLeg, isOutsideRebalance, percentile, type BlpPrices, type MetricEvent } from "../lib/clear-v1-metrics";
 import { STATE_CACHE_KEY, type V1State } from "../cron/sync-clear-v1-state";
 import { loadRegistry } from "../lib/clear-v1-registry";
 import { SEVE_SAFES, V1_GAS_WATCHLIST, V1_KYBER_EXECUTOR, V1_ORIGIN_CATEGORIES, v1SwapOrigin } from "@shared/lib/clear-v1-config";
@@ -91,6 +91,11 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
     // What the market maker, Sève, took out of Base at par, and the volume it rebalanced for it.
     // rebalanceSwap is open to anyone, so an outside caller's take is in the reserve's
     // rebalanceResult and never here.
+    // Rebalances someone else made: conversions at the redemption price that pay nobody a fee.
+    const outsideRebalance = (rows: typeof events) => {
+      const outside = rows.filter((e) => isOutsideRebalance(e, seveAddresses));
+      return { count: outside.length, volume: rebalanceVolume(outside) };
+    };
     const mm = (rows: typeof events) => {
       const own = rows.filter((e) => e.kind === "rebalance" && seveRows.has(e));
       return { mmFees: -computeRevenue(own, prices).rebalanceResult || 0, mmVolume: rebalanceVolume(own) };
@@ -111,6 +116,7 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
         ...mm(inWindow),
         // Deposit one asset, withdraw another, in one tx: a conversion that is not a swap.
         feeBypass: computeFeeBypass(inWindow, prices),
+        outsideRebalance: outsideRebalance(inWindow),
         previous: before
           ? {
               swapVolume: computeVolume(before.filter((e) => e.kind === "swap"), prices).swapVolume,
@@ -295,7 +301,7 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
 const MAX_ACTORS = 10;
 // D1 takes 100 bound values per statement.
 const HASHES_PER_LOOKUP = 90;
-type ActivityRow = { tx_hash: string; contract: string; kind: string; token_in: string | null; token_out: string | null };
+type ActivityRow = { tx_hash: string; contract: string; kind: string; token_in: string | null; token_out: string | null; actor?: string | null; tx_from?: string | null };
 
 /** Every deposit and withdrawal of the given txs: a bypass leg may sit on another page or behind a filter. */
 async function liquidityLegs(db: D1Database, txs: string[]): Promise<ActivityRow[]> {
@@ -350,7 +356,13 @@ export async function handleClearV1Activity(db: D1Database, url: URL): Promise<R
     // fee_bypass: the row is one leg of a deposit and withdrawal of two assets in one tx (see feeBypassKeys).
     const liquidityTxs = [...new Set(rows.results.filter((e) => e.kind === "deposit" || e.kind === "withdraw").map((e) => e.tx_hash))];
     const bypasses = feeBypassKeys(liquidityTxs.length ? await liquidityLegs(db, liquidityTxs) : []);
-    const events = rows.results.map((e) => ({ ...e, fee_bypass: isFeeBypassLeg(e, bypasses) ? 1 : 0 }));
+    // outside_rebalance: a rebalance that Sève's Safes did not make (see isOutsideRebalance).
+    const seve = new Set<string>(SEVE_SAFES.map((s) => s.address));
+    const events = rows.results.map((e) => ({
+      ...e,
+      fee_bypass: isFeeBypassLeg(e, bypasses) ? 1 : 0,
+      outside_rebalance: isOutsideRebalance(e, seve) ? 1 : 0,
+    }));
     return ok({ events, updatedAt, tokens: registry.tokens });
   } catch (err) {
     return fail("clear-v1-activity", err);
