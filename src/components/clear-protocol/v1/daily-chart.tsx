@@ -5,7 +5,7 @@ import type { ClearV1Overview, ClearV1Period } from "@/hooks/use-clear-v1";
 import { IS_CONTROL_SITE } from "@/lib/site-mode";
 import { bps, inBps, mmFeesOf, money, shortDate, volumeBar } from "./helpers";
 
-export type Metric = "volume" | "fees" | "avgFee" | "rebalances" | "mmFees";
+export type Metric = "volume" | "fees" | "avgFee" | "rebalances";
 type Day = ClearV1Overview["daily"][number];
 
 /** Who receives a swap fee, in the order the bars stack. */
@@ -18,6 +18,47 @@ type FeePart = (typeof FEE_PARTS)[number]["key"];
 export type FeeSplit = Record<FeePart, number>;
 
 const sumSplit = (f: FeeSplit) => f.lp + f.treasury + f.trader;
+
+/**
+ * Who earns the protocol's fees, in the order the fees chart stacks them. LPs: swap and flash loan
+ * fees. Treasury: its cut of swap fees. Single-asset: its cut of single-asset deposits and
+ * withdrawals, which is where fee bypasses pay. MM: what Sève took on its own Base rebalances, at
+ * par, shown on the control center only, never on the investor page. The trader rebate is paid
+ * back to the swapper, so it is not a fee anyone earns.
+ */
+export const EARNER_PARTS = [
+  { key: "lpFee", label: "LPs", color: "hsl(199 89% 55%)" },
+  { key: "treasuryFee", label: "Treasury", color: "hsl(221 70% 58%)" },
+  { key: "singleAssetFee", label: "Single-asset", color: "hsl(38 92% 60%)" },
+  ...(IS_CONTROL_SITE ? [{ key: "mmFee", label: "MM", color: "hsl(340 70% 60%)" } as const] : []),
+] as const;
+type EarnerPart = "lpFee" | "treasuryFee" | "singleAssetFee" | "mmFee";
+export type EarnerSplit = Partial<Record<EarnerPart, number>>;
+
+const sumEarners = (e: EarnerSplit) => Object.values(e).reduce<number>((a, v) => a + (v ?? 0), 0);
+
+/** A period's fees by who earned them, in dollars. */
+export function periodEarnerSplit(p: ClearV1Period): EarnerSplit {
+  const r = p.revenue;
+  return {
+    lpFee: r.swapLp + r.flashLp, treasuryFee: r.swapTreasury, singleAssetFee: r.singleAssetTreasury,
+    ...(IS_CONTROL_SITE ? { mmFee: mmFeesOf(p) } : {}),
+  };
+}
+
+/**
+ * One day's fees by who earned them, in dollars. Undefined: an older Worker sent no split. Before the
+ * Worker sent single-asset and flash fees apart, they are what revenue holds beyond swap fees.
+ */
+export function dayEarnerSplit(d: Day): EarnerSplit | undefined {
+  if (!d.swapFees) return undefined;
+  const flash = d.flashLpFees ?? 0;
+  const singleAsset = d.singleAssetFees ?? Math.max(0, d.revenue - d.swapFees.lp - d.swapFees.treasury - flash);
+  return {
+    lpFee: d.swapFees.lp + flash, treasuryFee: d.swapFees.treasury, singleAssetFee: singleAsset,
+    ...(IS_CONTROL_SITE ? { mmFee: d.mmFees ?? 0 } : {}),
+  };
+}
 
 /** Fee bypasses on the volume chart: the amber of their note, stacked on the day's swaps. */
 export const BYPASS = { label: "Fee bypasses", color: "hsl(38 92% 60%)" } as const;
@@ -88,10 +129,18 @@ export const METRICS: {
     color: "hsl(263 70% 62%)", empty: "No swaps in this period", format: money,
     pick: (d) => d.swapVolume, headline: (p) => money(p.swapVolume),
     total: (p) => p.swapVolume, previous: (p) => p.previous?.swapVolume },
-  { value: "fees", label: "Fees", title: "Daily fees", series: "Fees",
+  // On the control center the fees include what the market maker took, so the tile and the chart
+  // show everything the protocol's flow paid out, split by who earned it.
+  { value: "fees", label: "Fees", title: IS_CONTROL_SITE ? "Daily fees by earner, MM at par" : "Daily fees by earner", series: "Fees",
     color: "hsl(38 92% 60%)", empty: "No fees in this period", format: money,
-    pick: (d) => d.revenue, headline: (p) => money(p.revenue.total),
-    total: (p) => p.revenue.total, previous: (p) => p.previous?.revenue },
+    pick: (d) => { const e = dayEarnerSplit(d); return e ? sumEarners(e) : undefined; },
+    headline: (p) => money(sumEarners(periodEarnerSplit(p))),
+    total: (p) => sumEarners(periodEarnerSplit(p)),
+    previous: (p) => {
+      if (!p.previous) return undefined;
+      if (!IS_CONTROL_SITE) return p.previous.revenue;
+      return p.previous.mmFees === undefined ? undefined : p.previous.revenue + p.previous.mmFees;
+    } },
   { value: "avgFee", label: "Average fee", title: "Daily average swap fee in bps, by recipient", series: "Average fee",
     color: FEE_PARTS[0].color, empty: "No swaps in this period", format: bps,
     pick: (d) => { const s = dayFeeSplit(d); return s ? sumSplit(s) : s; },
@@ -103,24 +152,16 @@ export const METRICS: {
       const t = rebalanceTurnover(overview, days);
       return t === null ? undefined : percent(t);
     } },
-  // Base rebalances take the over-weight asset out at its redemption price, so the rebalancer gets
-  // back the haircut swaps left in the reserve. Meta rebalances move nothing at par. Sève's own
-  // rebalances only: rebalanceSwap is open to anyone, and an outside caller's take is not MM fees.
-  // What the market maker earns is shown on the control center only, never on the investor page.
-  ...(IS_CONTROL_SITE ? [{
-    value: "mmFees" as const, label: "MM fees", title: "Daily MM fees on Sève's Base rebalances, at par", series: "MM fees",
-    color: "hsl(340 70% 60%)", empty: "No MM fees in this period", format: money,
-    pick: (d: Day) => d.mmFees, headline: (p: ClearV1Period) => money(mmFeesOf(p)),
-    total: (p: ClearV1Period) => mmFeesOf(p), previous: (p: ClearV1Period) => p.previous?.mmFees,
-  }] : []),
 ];
 
 /** Above this many bars a label on each one collides, so only the peak is labelled. */
 const LABEL_EVERY_BAR_UP_TO = 14;
 const TICK = { fontSize: 12, fill: "var(--muted-foreground)" };
 
-interface Row extends Partial<FeeSplit> {
+interface Row extends Partial<FeeSplit>, EarnerSplit {
   date: string; value: number; label: string; rebalanceCount?: number; split?: FeeSplit;
+  /** The day's fees by earner, on the fees chart. */
+  earners?: EarnerSplit;
   /** Fee bypasses stacked on the day's swaps, when the chart shows them. */
   bypass?: number;
 }
@@ -151,6 +192,7 @@ function ChartTooltip({ active, payload, series, color, format }: {
       {row.bypass !== undefined && line(BYPASS.label, format(row.bypass), BYPASS.color)}
       {row.bypass !== undefined && line("Both", format(row.value + row.bypass))}
       {row.split && FEE_PARTS.map((part) => line(part.label, bps(row.split![part.key]), part.color))}
+      {row.earners && EARNER_PARTS.map((part) => line(part.label, money(row.earners![part.key] ?? 0), part.color))}
       {row.rebalanceCount !== undefined && line("Rebalances", String(row.rebalanceCount))}
     </div>
   );
@@ -161,6 +203,7 @@ export function DailyChart({ daily, metric, days }: { daily: Day[] | undefined; 
   const m = METRICS.find((x) => x.value === metric)!;
   const shown = (daily ?? []).slice(-days);
   const stacked = metric === "avgFee";
+  const byEarner = metric === "fees";
   const withBypass = metric === "volume" && showsBypass(daily, days);
   // The bar's height: with bypasses stacked on it, the day's swaps and bypasses together.
   const height = (d: Day) => (withBypass ? volumeBar(d, true).total : m.pick(d) ?? 0);
@@ -173,6 +216,7 @@ export function DailyChart({ daily, metric, days }: { daily: Day[] | undefined; 
     const value = m.pick(d) ?? 0;
     const top = height(d);
     const split = stacked ? dayFeeSplit(d) ?? undefined : undefined;
+    const earners = byEarner ? dayEarnerSplit(d) : undefined;
     return {
       date: d.date,
       value,
@@ -182,6 +226,8 @@ export function DailyChart({ daily, metric, days }: { daily: Day[] | undefined; 
       rebalanceCount: metric === "rebalances" ? d.rebalanceCount : undefined,
       split,
       ...split,
+      earners,
+      ...earners,
     };
   });
   // A rate averages over the volume behind it, not over days: a quiet day must not count as much as a busy one.
@@ -213,6 +259,11 @@ export function DailyChart({ daily, metric, days }: { daily: Day[] | undefined; 
           <Bar key={part.key} dataKey={part.key} stackId="fee" fill={part.color} {...bar}
             radius={i === FEE_PARTS.length - 1 ? [3, 3, 0, 0] : 0}>
             {i === FEE_PARTS.length - 1 && top}
+          </Bar>
+        )) : byEarner ? EARNER_PARTS.map((part, i) => (
+          <Bar key={part.key} dataKey={part.key} stackId="earner" fill={part.color} {...bar}
+            radius={i === EARNER_PARTS.length - 1 ? ROUND : 0}>
+            {i === EARNER_PARTS.length - 1 && top}
           </Bar>
         )) : withBypass ? [
           // The swaps keep their rounded top on a day with no bypass over them.

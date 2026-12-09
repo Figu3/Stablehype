@@ -359,6 +359,11 @@ export const V1_KNOWN_ACTORS: Record<string, ActorTag> = {
   // contract is matched on tx_from.
   "0x559cedf006cd7753bdc6fcc674611c458c92ce4a": { label: "Arb bot", kind: "mev" },
   "0xbe866376356ca42c4ae406291199c6e0feda73a0": { label: "Arb bot", kind: "mev" },
+  // Unverified contract deployed 2026-12-07 by EOA 0x5b7fa86e…, its only caller: USDT to USDC on
+  // Clear inside a cycle through Uniswap v4, Curve and Sky's PSM, 0 priority fee and the gain paid
+  // to BuilderNet as ETH (tx 0xd735bff7). The EOA is tagged so its next contract is matched on tx_from.
+  "0x2b66a829e1d7fb12852f98e5ed745a0414e6bc91": { label: "Arb bot", kind: "mev" },
+  "0x5b7fa86ee7df2df224868f75de357686aa4e718b": { label: "Arb bot", kind: "mev" },
   // Integrated aggregators, matched on tx_to: the swapper is the user's EOA, the actor is the Clear router.
   ...Object.fromEntries(Object.entries(V1_INTEGRATIONS).map(([a, label]) => [a, { label, kind: "aggregator" as const }])),
   // Pimlico bundler EOA (identified by Figue, 2026-11-17): it pays the gas of an ERC-4337 user

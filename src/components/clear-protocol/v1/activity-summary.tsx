@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import type { ClearV1Overview, ClearV1Period } from "@/hooks/use-clear-v1";
-import { BYPASS, DailyChart, FEE_PARTS, METRICS, percent, periodFeeSplit, showsBypass, type Metric } from "./daily-chart";
+import { BYPASS, DailyChart, EARNER_PARTS, FEE_PARTS, METRICS, percent, periodEarnerSplit, periodFeeSplit, showsBypass, type Metric } from "./daily-chart";
 import { IS_CONTROL_SITE } from "@/lib/site-mode";
-import { bps, feeBypassNote, inBps, mmFeesOf, money, priorLabel, tileLabel, volumeSub, windowCaption, windowLabel } from "./helpers";
+import { bps, feeBypassNote, inBps, money, priorLabel, tileLabel, volumeSub, windowCaption, windowLabel } from "./helpers";
 import { OriginSplit } from "./origin-split";
 import { Segmented } from "./segmented";
 
@@ -23,10 +23,9 @@ const ACTIVE: Record<Metric, string> = {
   fees: "border-amber-500/60 bg-amber-500/10",
   avgFee: "border-sky-500/60 bg-sky-500/10",
   rebalances: "border-emerald-500/60 bg-emerald-500/10",
-  mmFees: "border-rose-500/60 bg-rose-500/10",
 };
 const DOT: Record<Metric, string> = {
-  volume: "bg-violet-500", fees: "bg-amber-500", avgFee: "bg-sky-500", rebalances: "bg-emerald-500", mmFees: "bg-rose-500",
+  volume: "bg-violet-500", fees: "bg-amber-500", avgFee: "bg-sky-500", rebalances: "bg-emerald-500",
 };
 
 /** Change against the window before, or null when there is nothing to compare with. */
@@ -42,11 +41,12 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** The line under a tile's figure: what the figure is made of. */
 function sub(metric: Metric, p: ClearV1Period): string {
   if (metric === "volume") return volumeSub(p, IS_CONTROL_SITE);
-  if (metric === "fees") return "Kept by LPs and treasury";
-  if (metric === "mmFees") {
-    const volume = p.mmVolume ?? p.rebalanceVolume;
-    const b = volume ? inBps(mmFeesOf(p), volume) : null;
-    return b === null ? "On Sève's Base rebalances, at par" : `${bps(b)} of the volume Sève rebalanced, at par`;
+  if (metric === "fees") {
+    const e = periodEarnerSplit(p);
+    const total = EARNER_PARTS.reduce((a, part) => a + (e[part.key] ?? 0), 0);
+    if (total === 0) return "No fees";
+    return EARNER_PARTS.filter((part) => e[part.key])
+      .map((part) => `${part.label} ${Math.round(((e[part.key] ?? 0) / total) * 100)}%`).join(", ");
   }
   if (metric === "rebalances") {
     const count = plural(p.rebalanceCount, "rebalance");
@@ -60,8 +60,8 @@ function sub(metric: Metric, p: ClearV1Period): string {
 }
 
 /**
- * Swap volume, fees, the average fee and rebalances over 1, 7, 30 or 90 days, or all time, plus MM fees on
- * the control center. Each figure is also the switch for the chart below it.
+ * Swap volume, fees by earner (MM included on the control center), the average fee and rebalances over
+ * 1, 7, 30 or 90 days, or all time. Each figure is also the switch for the chart below it.
  */
 export function ActivitySummary({ overview, loading }: { overview: ClearV1Overview | undefined; loading: boolean }) {
   const [range, setRange] = useState<Range>(7);
@@ -90,7 +90,7 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
         </div>
       </div>
 
-      <div className={`grid grid-cols-1 sm:grid-cols-2 gap-2 ${METRICS.length === 5 ? "lg:grid-cols-5" : "lg:grid-cols-4"}`} role="group" aria-label="Chart metric">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2" role="group" aria-label="Chart metric">
         {METRICS.map((opt) => {
           const headline = period && overview ? opt.headline(period, overview, days) : undefined;
           const delta = period ? change(opt.total?.(period), opt.previous?.(period)) : null;
@@ -137,6 +137,22 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
               ))}
             </ul>
           )}
+          {metric === "fees" && period && (() => {
+            const e = periodEarnerSplit(period);
+            const mmVolume = period.mmVolume ?? period.rebalanceVolume;
+            const mmBps = e.mmFee !== undefined && mmVolume ? inBps(e.mmFee, mmVolume) : null;
+            return (
+              <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                {EARNER_PARTS.map((part) => (
+                  <li key={part.key} className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full" style={{ background: part.color }} aria-hidden />
+                    {part.label} <span className="tabular-nums text-foreground">{money(e[part.key] ?? 0)}</span>
+                    {part.key === "mmFee" && mmBps !== null && <span className="tabular-nums">({bps(mmBps)} of rebalanced)</span>}
+                  </li>
+                ))}
+              </ul>
+            );
+          })()}
           {metric === "avgFee" && split && (
             <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
               {FEE_PARTS.map((part) => (
