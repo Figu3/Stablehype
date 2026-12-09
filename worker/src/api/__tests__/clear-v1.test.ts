@@ -185,6 +185,35 @@ describe("clear-v1 overview", () => {
     expect(d1.previous!.mmFees).toBe(0); // yesterday held the outside rebalance only
   });
 
+  it("reports rebalances by outside callers apart from Sève's, in either direction", async () => {
+    const SAFE = "0x7552b3764b5e34a4d15565836885daa50c35ab85";
+    const BOT = "0x559cedf006cd7753bdc6fcc674611c458c92ce4a";
+    const rebalance = (tx: string, date: string, actor: string, units: number) => swap(tx, date, units, {
+      kind: "rebalance", actor, token_in: USDT, token_out: USDC, volume_token: USDC,
+    });
+    // 2026-12-08: a bot sold USDT to Base through rebalanceSwap, at the redemption price and with no fee.
+    const events = [
+      rebalance("0xa", day(0), BOT, 66_539.17),
+      rebalance("0xb", day(0), BOT, 45_187),
+      rebalance("0xs", day(0), SAFE, 21_356.2),
+      rebalance("0xc", day(1), BOT, 100),
+    ];
+    const { db } = fakeDb((sql) => {
+      if (sql.includes("FROM cache")) return null;
+      if (sql.includes("FROM clear_v1_events") && sql.includes("kind IN")) return events;
+      return [];
+    });
+    const body = await (await handleClearV1Overview(db)).json() as {
+      periods: { rebalanceCount: number; outsideRebalance: { count: number; volume: number } }[];
+      allTime: { outsideRebalance: { count: number; volume: number } };
+    };
+    expect(body.periods[0].rebalanceCount).toBe(3);
+    expect(body.periods[0].outsideRebalance.count).toBe(2);
+    expect(body.periods[0].outsideRebalance.volume).toBeCloseTo(111_726.17, 6);
+    expect(body.periods[1].outsideRebalance.count).toBe(3);
+    expect(body.allTime.outsideRebalance.volume).toBeCloseTo(111_826.17, 6);
+  });
+
   it("reports a fee bypass apart from swap volume", async () => {
     const events = [
       swap("0xb", day(0), 58_209.820577, { kind: "deposit", token_in: USDC, token_out: null, fee_token: USDC, fee_treasury_units: 5.820982 }),
@@ -376,6 +405,27 @@ describe("clear-v1 activity", () => {
     const lookups = calls.filter((c) => c.sql.includes("tx_hash IN"));
     expect(lookups).toHaveLength(1);
     expect(lookups[0].binds).toEqual(["0xb", "0xd", "0xl"]);
+  });
+
+  it("marks a rebalance that Sève did not make, by its actor or its sender", async () => {
+    const SAFE = "0x7552b3764b5e34a4d15565836885daa50c35ab85";
+    const BOT = "0x559cedf006cd7753bdc6fcc674611c458c92ce4a";
+    const row = (tx: string, kind: string, actor: string, tx_from: string) =>
+      ({ tx_hash: tx, contract: V1_BASE_RESERVE, kind, actor, tx_from, token_in: USDT, token_out: USDC });
+    const page = [
+      row("0xa", "rebalance", BOT, "0xbe866376356ca42c4ae406291199c6e0feda73a0"),
+      row("0xb", "rebalance", SAFE, "0x437d207a6bb3b6b656fd8dddab994b0c1a5b6d77"), // the Safe, through its agent
+      row("0xc", "rebalance", "0x1", SAFE),
+      row("0xd", "swap", BOT, BOT),
+    ];
+    const { db } = fakeDb((sql) => {
+      if (sql.includes("FROM cache")) return null;
+      if (sql.includes("MAX(timestamp)")) return { t: 1 };
+      if (sql.includes("LIMIT")) return page;
+      return [];
+    });
+    const body = await (await handleClearV1Activity(db, new URL("https://x/api/clear-v1-activity"))).json() as { events: { tx_hash: string; outside_rebalance: number }[] };
+    expect(body.events.map((e) => [e.tx_hash, e.outside_rebalance])).toEqual([["0xa", 1], ["0xb", 0], ["0xc", 0], ["0xd", 0]]);
   });
 
   it("skips the fee bypass lookup when the page holds no deposit or withdrawal", async () => {
