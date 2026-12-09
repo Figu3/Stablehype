@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { ClearV1Overview, ClearV1Period } from "@/hooks/use-clear-v1";
 import { BYPASS, DailyChart, EARNER_PARTS, FEE_PARTS, METRICS, percent, periodEarnerSplit, periodFeeSplit, showsBypass, type Metric } from "./daily-chart";
 import { IS_CONTROL_SITE } from "@/lib/site-mode";
-import { bps, feeBypassNote, inBps, money, priorLabel, tileLabel, volumeSub, windowCaption, windowLabel } from "./helpers";
+import { bps, feeBypassNote, inBps, money, outsideRebalanceNote, priorLabel, tileLabel, volumeSub, windowCaption, windowLabel } from "./helpers";
 import { OriginSplit } from "./origin-split";
 import { Segmented } from "./segmented";
 
@@ -77,6 +77,8 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
     ? period.rebalanceVolume / period.swapVolume : null;
   // Abuse of the single-asset path is for the control center, like what the market maker earns.
   const bypass = IS_CONTROL_SITE && period ? feeBypassNote(period) : null;
+  // So are rebalances that someone other than the market maker made.
+  const outside = IS_CONTROL_SITE && period ? outsideRebalanceNote(period) : null;
   // The volume chart stacks them on the swaps over the days it shows.
   const stackBypass = metric === "volume" && showsBypass(overview?.daily, days);
 
@@ -175,6 +177,12 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
       {bypass && (
         <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground/90">
           <span className="font-semibold">{span}:</span> {bypass}.
+        </p>
+      )}
+
+      {outside && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground/90">
+          <span className="font-semibold">{span}:</span> {outside}.
         </p>
       )}
 

@@ -92,6 +92,12 @@ export function ActivityFeed({ title = "Activity", actors }: { title?: string; a
                       Fee bypass
                     </span>
                   )}
+                  {IS_CONTROL_SITE && e.outside_rebalance === 1 && (
+                    <span className="ml-1.5 font-sans text-xs font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400"
+                      title="A rebalance that Sève did not make: a conversion at the redemption price, with no swap fee and no MM fee">
+                      Outside caller
+                    </span>
+                  )}
                 </TableCell>
                 <TableCell className="text-xs">
                   {e.token_in || e.token_out ? `${tokenLabel(e.token_in, data?.tokens)} to ${tokenLabel(e.token_out, data?.tokens)}` : "-"}

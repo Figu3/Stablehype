@@ -56,6 +56,17 @@ export function feeBypassNote(p: ClearV1Period): string | null {
 }
 
 /**
+ * One line on the period's rebalances by outside callers, or null when there is none. rebalanceSwap
+ * is open to anyone at the redemption price, so they are conversions that pay nobody a fee.
+ */
+export function outsideRebalanceNote(p: ClearV1Period): string | null {
+  const o = p.outsideRebalance;
+  if (!o || o.count === 0) return null;
+  const who = o.count === 1 ? "1 rebalance by an outside caller" : `${o.count} rebalances by outside callers`;
+  return `${who}, ${money(o.volume)} converted at the redemption price: no swap fee, and no MM fee for Sève`;
+}
+
+/**
  * A day's bar on the volume chart: its swaps, and the fee bypasses stacked on them where they are
  * shown. A bypass converts one asset into another through the reserve like a swap does, so it sits
  * beside swap volume, as its own figure and never inside it.
