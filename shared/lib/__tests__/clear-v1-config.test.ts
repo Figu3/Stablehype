@@ -33,4 +33,28 @@ describe("clear v1 config", () => {
     const next = "0x00000000000000000000000000000000000000aa";
     for (const e of executors) expect(v1EventTag(next, e, next)).toEqual({ label: "Arb bot", kind: "mev" });
   });
+
+  it("tags the USDT to USDC flash arb bot of 2026-12-10 by its contract and by its five senders", () => {
+    const bot = "0x000000001e8ad2efc972e8c158889206ec2464b7";
+    const senders = [
+      "0x8f4f3abce1c65cd5207f480172da4b580b0f205a", "0xb7a327ace52a8abf0cfbdad8621b56eb30009d2c",
+      "0xda16cfd76971ddcbcb84dbb300b8e7014e159331", "0x63a43f18785acad2ca75c0e54de10ebe1289ff84",
+      "0x4d1f886a448a6afad70c40b9a5568b1e14303e13",
+    ];
+    // tx 0x88b4e364: the bot contract is the swap's actor and tx_to.
+    expect(v1EventTag(bot, "0x00000000000000000000000000000000000000bb", bot)).toEqual({ label: "Arb bot", kind: "mev" });
+    const next = "0x00000000000000000000000000000000000000aa";
+    for (const s of senders) expect(v1EventTag(next, s, next)).toEqual({ label: "Arb bot", kind: "mev" });
+  });
+
+  it("tags the team's admin senders and the séquestre Safe", () => {
+    const none = "0x00000000000000000000000000000000000000cc";
+    expect(v1EventTag(null, "0x66482da957945361d0d17d629fbfd83f9843e1a4", none)).toEqual({ label: "Deployer", kind: "team" });
+    expect(v1EventTag(null, "0xea785b9eb31b08bb6cb13ef558eaba2b0014d37a", none)).toEqual({ label: "Guardian", kind: "keeper" });
+    expect(v1EventTag(null, "0x79603115df2ba00659adc63192325cf104ca529c", none)?.kind).toBe("team");
+    // A relayed deposit names the Safe, not the relayer that sent the tx.
+    expect(v1EventTag("0xd8841457f2cacb395e092ef3b08bdf7860eb5016", "0x46565eedb0bb948ae787dd105cce300f736da28e", none))
+      .toEqual({ label: "Séquestre", kind: "team" });
+    expect(v1EventTag(null, "0x46565eedb0bb948ae787dd105cce300f736da28e", none)).toEqual({ label: "Safe relay", kind: "relayer" });
+  });
 });
