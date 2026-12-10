@@ -21,6 +21,21 @@ describe("pairConversions", () => {
     expect(conversions[1].amountOut).toBeCloseTo(19_473.880321, 6);
   });
 
+  it("pairs a market sale whose receipt is logged before its send, in the same tx (2026-12-10, 0x39b8c5e6)", () => {
+    // The pool pays the USDC out before it pulls the USDG in: the receipt comes first in log order.
+    const tx = (h: string, gIn: number, cOut: number): Transfer[] => [
+      { txHash: h, timestamp: 1, token: USDC, direction: "in", amount: cOut },
+      { txHash: h, timestamp: 1, token: USDG, direction: "out", amount: gIn },
+    ];
+    const { conversions, unpaired } = pairConversions([
+      ...tx("0xs1", 60_773.83, 60_783.355239), ...tx("0xs2", 60_772.55, 60_781.388313),
+    ], ISSUER);
+    expect(unpaired).toBe(0);
+    expect(conversions.map((c) => [c.txHash, c.kind])).toEqual([["0xs1", "swap"], ["0xs2", "swap"]]);
+    expect(conversions[1].amountIn).toBeCloseTo(60_772.55, 6);
+    expect(conversions[1].amountOut).toBeCloseTo(60_781.388313, 6);
+  });
+
   it("pairs two sends paid back at once", () => {
     const { conversions } = pairConversions([
       t("out", USDT, 15_687.08), t("out", USDT, 3_798.98), t("in", USDG, 19_486.02),

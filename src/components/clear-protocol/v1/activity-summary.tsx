@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import type { ClearV1Overview, ClearV1Period } from "@/hooks/use-clear-v1";
-import { BYPASS, DailyChart, EARNER_PARTS, FEE_PARTS, METRICS, percent, periodEarnerSplit, periodFeeSplit, showsBypass, type Metric } from "./daily-chart";
+import { BYPASS, DailyChart, EARNER_PARTS, FEE_PARTS, METRICS, PAID_BYPASS, percent, periodEarnerSplit, periodFeeSplit, showsBypass, type Metric } from "./daily-chart";
 import { IS_CONTROL_SITE } from "@/lib/site-mode";
-import { bps, feeBypassNote, inBps, money, outsideRebalanceNote, priorLabel, tileLabel, volumeSub, windowCaption, windowLabel } from "./helpers";
+import { bps, feeBypassNote, inBps, mmNote, money, outsideRebalanceNote, priorLabel, tileLabel, volumeSub, windowCaption, windowLabel } from "./helpers";
 import { OriginSplit } from "./origin-split";
 import { Segmented } from "./segmented";
 
@@ -77,6 +77,8 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
     ? period.rebalanceVolume / period.swapVolume : null;
   // Abuse of the single-asset path is for the control center, like what the market maker earns.
   const bypass = IS_CONTROL_SITE && period ? feeBypassNote(period) : null;
+  // So is how the market maker's result splits by exit lane.
+  const mm = IS_CONTROL_SITE && period && metric === "fees" ? mmNote(period) : null;
   // So are rebalances that someone other than the market maker made.
   const outside = IS_CONTROL_SITE && period ? outsideRebalanceNote(period) : null;
   // The volume chart stacks them on the swaps over the days it shows.
@@ -124,12 +126,15 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
 
       <div>
         <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <h3 className="text-sm font-medium text-muted-foreground">{stackBypass ? `${m.title} and fee bypasses` : m.title}</h3>
+          <h3 className="text-sm font-medium text-muted-foreground">{stackBypass ? `${m.title} and single-asset conversions` : m.title}</h3>
           {stackBypass && period && (
             <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
               {[
                 { label: m.series, color: m.color, value: period.swapVolume },
-                { label: BYPASS.label, color: BYPASS.color, value: period.feeBypass?.volume },
+                { label: PAID_BYPASS.label, color: PAID_BYPASS.color, value: period.feeBypass?.paidVolume ?? 0 },
+                ...(IS_CONTROL_SITE && period.feeBypass
+                  ? [{ label: `${BYPASS.label} (not counted)`, color: BYPASS.color, value: period.feeBypass.volume - (period.feeBypass.paidVolume ?? 0) }]
+                  : []),
               ].map((part) => (
                 <li key={part.label} className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full" style={{ background: part.color }} aria-hidden />
@@ -177,6 +182,12 @@ export function ActivitySummary({ overview, loading }: { overview: ClearV1Overvi
       {bypass && (
         <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground/90">
           <span className="font-semibold">{span}:</span> {bypass}.
+        </p>
+      )}
+
+      {mm && (
+        <p className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-foreground/90">
+          <span className="font-semibold">{span}:</span> {mm}.
         </p>
       )}
 

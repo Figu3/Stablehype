@@ -80,18 +80,29 @@ export interface ClearV1Period {
    */
   mmFees?: number;
   mmVolume?: number;
+  /** What Sève kept at par after its exit and gas (mmFees is the haircut before it). Absent from an older Worker. */
+  mmNet?: number;
+  /** mmNet lane by lane: a DEX sale inside the rebalance tx, or the issuer loop. Absent from an older Worker. */
+  mmResult?: {
+    volume: number; haircut: number; gasUsd: number; net: number;
+    dex: ClearV1MmLane; issuer: ClearV1MmLane;
+  };
   /**
    * Deposits of one asset withdrawn as another in the same tx: conversions that skip swap(). Never in
    * swapVolume. volume is what went in, fees what the treasury got. Absent from an older Worker.
    */
-  feeBypass?: { txs: number; volume: number; fees: number };
+  feeBypass?: {
+    txs: number; volume: number; fees: number;
+    /** The ones that paid the single-asset fee: volume that earns, counted apart from swaps. Absent from an older Worker. */
+    paidTxs?: number; paidVolume?: number;
+  };
   /**
    * Rebalances that Sève did not make: rebalanceSwap is open to anyone, at the redemption price in
    * either direction, so these convert with no swap fee and no MM fee. Absent from an older Worker.
    */
   outsideRebalance?: { count: number; volume: number };
   /** The window before this one; null when indexed history does not cover it whole. */
-  previous?: { swapVolume: number; revenue: number; rebalanceVolume: number; mmFees?: number } | null;
+  previous?: { swapVolume: number; revenue: number; rebalanceVolume: number; mmFees?: number; mmNet?: number; feeBypassPaidVolume?: number } | null;
   revenue: {
     swapTreasury: number;
     swapLp: number;
@@ -101,6 +112,10 @@ export interface ClearV1Period {
     rebalanceResult: number;
     total: number;
   };
+}
+
+export interface ClearV1MmLane {
+  rebalances: number; volume: number; haircut: number; exit: number; net: number;
 }
 
 export interface ClearV1Overview {
@@ -142,6 +157,10 @@ export interface ClearV1Overview {
     flashLpFees?: number;
     /** What went in through fee bypasses that day. Never in swapVolume. Absent from an older Worker. */
     feeBypassVolume?: number;
+    /** The part of it that paid the single-asset fee, counted as volume apart from swaps. Absent from an older Worker. */
+    feeBypassPaidVolume?: number;
+    /** What Sève kept that day at par, after its exit and gas. Absent from an older Worker. */
+    mmNet?: number;
   }[];
   dailyTvl: { date: string; grossTvl: number | null; netTvl: number | null }[];
   unknownReserves: string[];

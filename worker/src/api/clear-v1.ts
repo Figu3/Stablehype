@@ -2,6 +2,7 @@ import { getCache, getLastBlock } from "../lib/db";
 import { computeBurnPerHour, computeFeeBypass, computeLpApr, computeNavApr, computeRevenue, computeRunway, computeTvl, computeVolume, feeBypassKeys, isFeeBypassLeg, isOutsideRebalance, percentile, type BlpPrices, type MetricEvent } from "../lib/clear-v1-metrics";
 import { STATE_CACHE_KEY, type V1State } from "../cron/sync-clear-v1-state";
 import { loadRegistry } from "../lib/clear-v1-registry";
+import { loadMm, mmWindow } from "../lib/seve-mm";
 import { SEVE_SAFES, V1_GAS_WATCHLIST, V1_KYBER_EXECUTOR, V1_ORIGIN_CATEGORIES, v1SwapOrigin } from "@shared/lib/clear-v1-config";
 
 const PERIODS = [1, 7, 30, 90];
@@ -45,7 +46,7 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
     const state = cached ? (JSON.parse(cached.value) as V1State) : null;
     const { discovered, registry: reg } = await loadRegistry(db);
 
-    const [priceRows, eventRows, tvlRows, kyberRows] = await Promise.all([
+    const [priceRows, eventRows, tvlRows, kyberRows, mmInputs] = await Promise.all([
       db.prepare("SELECT date, blp_redemption_price p FROM clear_v1_snapshots WHERE blp_redemption_price IS NOT NULL")
         .all<{ date: string; p: number }>(),
       db.prepare(
@@ -60,6 +61,7 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
         .all<{ date: string; contract: string; gross_par: number | null; net_par: number | null; iou_debt_par: number | null; state_json: string }>(),
       db.prepare("SELECT DISTINCT tx_hash FROM clear_v1_events WHERE kind = 'alpha_fee' AND actor = ?")
         .bind(V1_KYBER_EXECUTOR).all<{ tx_hash: string }>(),
+      loadMm(db, (t) => reg.tokens[t]?.decimals),
     ]);
 
     const prices: BlpPrices = new Map(priceRows.results.map((r) => [r.date, r.p]));
@@ -100,10 +102,16 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
       const own = rows.filter((e) => e.kind === "rebalance" && seveRows.has(e));
       return { mmFees: -computeRevenue(own, prices).rebalanceResult || 0, mmVolume: rebalanceVolume(own) };
     };
+    // What Sève really kept, at par after its exit and gas, lane by lane (lib/seve-mm.ts). mmFees is
+    // only the haircut a rebalance pays in units, before the USDT is turned back into USDC.
+    const toSeconds = (date: string) => Date.parse(date) / 1000;
+    const mmResult = (since: string | null, until: string | null) =>
+      mmWindow(mmInputs.rebalances, mmInputs.exits, mmInputs.gas, since ? toSeconds(since) : 0, until ? toSeconds(until) : Infinity);
     const firstDate = events.reduce<string | null>((a, e) => (a === null || e.date < a ? e.date : a), null);
     // `before` is the window ahead of this one, or null when history does not cover it whole.
-    const summarise = (days: number, inWindow: typeof events, before: typeof events | null) => {
+    const summarise = (days: number, inWindow: typeof events, before: typeof events | null, span: { since: string | null; prevSince: string | null }) => {
       const swaps = inWindow.filter((e) => e.kind === "swap");
+      const mmNow = mmResult(span.since, null);
       return {
         days,
         ...computeVolume(swaps, prices),
@@ -114,6 +122,8 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
         rebalanceVolume: rebalanceVolume(inWindow),
         revenue: computeRevenue(inWindow, prices),
         ...mm(inWindow),
+        mmNet: mmNow.net,
+        mmResult: mmNow,
         // Deposit one asset, withdraw another, in one tx: a conversion that is not a swap.
         feeBypass: computeFeeBypass(inWindow, prices),
         outsideRebalance: outsideRebalance(inWindow),
@@ -123,6 +133,8 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
               revenue: computeRevenue(before, prices).total,
               rebalanceVolume: rebalanceVolume(before),
               mmFees: mm(before).mmFees,
+              mmNet: mmResult(span.prevSince, span.since).net,
+              feeBypassPaidVolume: computeFeeBypass(before, prices).paidVolume,
             }
           : null,
       };
@@ -136,12 +148,13 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
         days,
         events.filter((e) => e.date >= since),
         covered ? events.filter((e) => e.date >= prevSince && e.date < since) : null,
+        { since, prevSince },
       );
     });
     // Everything indexed. `days` is the calendar span since the first event.
     const allTime = summarise(
       firstDate === null ? 0 : Math.round((Date.parse(sinceDate(1)) - Date.parse(firstDate)) / 86_400_000) + 1,
-      events, null,
+      events, null, { since: null, prevSince: null },
     );
 
     const last7 = events.filter((e) => e.date >= sinceDate(7));
@@ -199,8 +212,9 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
         dates.push(d);
       }
     }
-    const daily = dates.map((date) => {
+    const daily = dates.map((date, i) => {
       const day = events.filter((e) => e.date === date);
+      const bypass = computeFeeBypass(day, prices);
       const rebalances = day.filter((e) => e.kind === "rebalance");
       const revenue = computeRevenue(day, prices);
       return {
@@ -217,8 +231,12 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
         rebalanceCount: rebalances.length,
         // What Sève took out of Base at par: the redemption haircut swaps left in it.
         mmFees: mm(day).mmFees,
+        // What Sève kept that day, at par after its exit and gas.
+        mmNet: mmResult(date, dates[i + 1] ?? null).net,
         // What went in through fee bypasses that day. Never part of swapVolume.
-        feeBypassVolume: computeFeeBypass(day, prices).volume,
+        feeBypassVolume: bypass.volume,
+        // The part of it that paid the single-asset fee: volume that earns, counted as its own category.
+        feeBypassPaidVolume: bypass.paidVolume,
       };
     });
 
