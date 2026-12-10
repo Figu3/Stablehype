@@ -376,6 +376,16 @@ export const V1_KNOWN_ACTORS: Record<string, ActorTag> = {
   "0x17a29f098475ec5ea6f45a62aace90ed64523840": { label: "Arb bot", kind: "mev" },
   "0xb3989ce97e4e732313739766feb2bbc374a8758f": { label: "Arb bot", kind: "mev" },
   "0xe520c14cda99f0f76493fa776db595511eab38ae": { label: "Arb bot", kind: "mev" },
+  // Unverified contract, live since 2026-12-10, called by five EOAs: a Uniswap v4 flash of USDT, USDT
+  // to USDC on Clear's Base reserve, the USDC sold back for USDT to 0x00000003f1ec…, and the gain
+  // swapped to ETH on v4 (tx 0x88b4e364). 18 swaps, about $551K, on its first day. The EOAs are
+  // tagged so its next contract is matched on tx_from. Operator unknown.
+  "0x000000001e8ad2efc972e8c158889206ec2464b7": { label: "Arb bot", kind: "mev" },
+  "0x8f4f3abce1c65cd5207f480172da4b580b0f205a": { label: "Arb bot", kind: "mev" },
+  "0xb7a327ace52a8abf0cfbdad8621b56eb30009d2c": { label: "Arb bot", kind: "mev" },
+  "0xda16cfd76971ddcbcb84dbb300b8e7014e159331": { label: "Arb bot", kind: "mev" },
+  "0x63a43f18785acad2ca75c0e54de10ebe1289ff84": { label: "Arb bot", kind: "mev" },
+  "0x4d1f886a448a6afad70c40b9a5568b1e14303e13": { label: "Arb bot", kind: "mev" },
   // Integrated aggregators, matched on tx_to: the swapper is the user's EOA, the actor is the Clear router.
   ...Object.fromEntries(Object.entries(V1_INTEGRATIONS).map(([a, label]) => [a, { label, kind: "aggregator" as const }])),
   // Pimlico bundler EOA (identified by Figue, 2026-11-17): it pays the gas of an ERC-4337 user
@@ -384,6 +394,16 @@ export const V1_KNOWN_ACTORS: Record<string, ActorTag> = {
   "0x16d9ba632757914c3a1ba9291f23fa075f24c3bc": { label: "Sève", kind: "team" },
   "0x7552b3764b5e34a4d15565836885daa50c35ab85": { label: "Sève", kind: "team" },
   "0x009d13e9bec94bf16791098ce4e5c168d27a9f07": { label: "Team", kind: "team" },
+  // V1 deployer EOA: deployed and configured V1 from 2026-10-26, then revoked its own admin role.
+  "0x66482da957945361d0d17d629fbfd83f9843e1a4": { label: "Deployer", kind: "team" },
+  "0xea785b9eb31b08bb6cb13ef558eaba2b0014d37a": { label: "Guardian", kind: "keeper" },
+  // Signers that execute the admin Safe 0x5cB07DCe and the Sève Safes.
+  "0x79603115df2ba00659adc63192325cf104ca529c": { label: "Team", kind: "team" },
+  "0x5ecbaf07907e0cd0f87317a331eea621d23db792": { label: "Team", kind: "team" },
+  // Séquestre pot Safe (3 signers): deposited $100K into Clear on 2026-12-10 through the Safe relay.
+  "0xd8841457f2cacb395e092ef3b08bdf7860eb5016": { label: "Séquestre", kind: "team" },
+  // EOA that sends relayed Safe txs to the SafeRelayExecutor 0x78138875 (over 30,000 txs, not only ours).
+  "0x46565eedb0bb948ae787dd105cce300f736da28e": { label: "Safe relay", kind: "relayer" },
   "0x437d207a6bb3b6b656fd8dddab994b0c1a5b6d77": { label: "Rebalancer agent", kind: "keeper" },
 };
 
