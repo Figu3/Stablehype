@@ -3,7 +3,7 @@
 import { Bar, BarChart, Cell, LabelList, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ClearV1Overview, ClearV1Period } from "@/hooks/use-clear-v1";
 import { IS_CONTROL_SITE } from "@/lib/site-mode";
-import { bps, inBps, mmFeesOf, money, shortDate, volumeBar } from "./helpers";
+import { bps, countedVolume, inBps, mmFeesOf, money, shortDate, volumeBar } from "./helpers";
 
 export type Metric = "volume" | "fees" | "avgFee" | "rebalances";
 type Day = ClearV1Overview["daily"][number];
@@ -56,19 +56,23 @@ export function dayEarnerSplit(d: Day): EarnerSplit | undefined {
   const singleAsset = d.singleAssetFees ?? Math.max(0, d.revenue - d.swapFees.lp - d.swapFees.treasury - flash);
   return {
     lpFee: d.swapFees.lp + flash, treasuryFee: d.swapFees.treasury, singleAssetFee: singleAsset,
-    ...(IS_CONTROL_SITE ? { mmFee: d.mmFees ?? 0 } : {}),
+    ...(IS_CONTROL_SITE ? { mmFee: d.mmNet ?? d.mmFees ?? 0 } : {}),
   };
 }
 
-/** Fee bypasses on the volume chart: the amber of their note, stacked on the day's swaps. */
-export const BYPASS = { label: "Fee bypasses", color: "hsl(38 92% 60%)" } as const;
+/**
+ * The volume chart's categories stacked on the day's swaps: single-asset conversions that paid the fee
+ * (counted as volume) and, on the control center, fee bypasses that paid nothing (not counted).
+ */
+export const PAID_BYPASS = { label: "Single-asset conversions, fee paid", color: "hsl(25 90% 55%)" } as const;
+export const BYPASS = { label: "Fee bypasses, no fee", color: "hsl(38 92% 60%)" } as const;
 
 /**
  * True when the volume chart stacks fee bypasses on swaps: on the control center, like the note
  * about them, and only over days that had one.
  */
 export const showsBypass = (daily: Day[] | undefined, days: number) =>
-  IS_CONTROL_SITE && (daily ?? []).slice(-days).some((d) => volumeBar(d, true).bypass > 0);
+  (daily ?? []).slice(-days).some((d) => { const b = volumeBar(d, IS_CONTROL_SITE); return b.paid + b.free > 0; });
 
 /** Swap fees of a period by recipient, in bps of swap volume. Null without volume. */
 export function periodFeeSplit(p: ClearV1Period): FeeSplit | null {
@@ -125,13 +129,15 @@ export const METRICS: {
   total?: (p: ClearV1Period) => number | undefined;
   previous?: (p: ClearV1Period) => number | undefined;
 }[] = [
+  // Volume that earns the protocol: swaps, plus single-asset conversions that paid the fee, each its own category.
   { value: "volume", label: "Volume", title: "Daily swap volume", series: "Swap volume",
     color: "hsl(263 70% 62%)", empty: "No swaps in this period", format: money,
-    pick: (d) => d.swapVolume, headline: (p) => money(p.swapVolume),
-    total: (p) => p.swapVolume, previous: (p) => p.previous?.swapVolume },
+    pick: (d) => d.swapVolume, headline: (p) => money(countedVolume(p)),
+    total: (p) => countedVolume(p),
+    previous: (p) => (p.previous ? p.previous.swapVolume + (p.previous.feeBypassPaidVolume ?? 0) : undefined) },
   // On the control center the fees include what the market maker took, so the tile and the chart
   // show everything the protocol's flow paid out, split by who earned it.
-  { value: "fees", label: "Fees", title: IS_CONTROL_SITE ? "Daily fees by earner, MM at par" : "Daily fees by earner", series: "Fees",
+  { value: "fees", label: "Fees", title: IS_CONTROL_SITE ? "Daily fees by earner, MM net of its exit and gas, at par" : "Daily fees by earner", series: "Fees",
     color: "hsl(38 92% 60%)", empty: "No fees in this period", format: money,
     pick: (d) => { const e = dayEarnerSplit(d); return e ? sumEarners(e) : undefined; },
     headline: (p) => money(sumEarners(periodEarnerSplit(p))),
@@ -139,7 +145,8 @@ export const METRICS: {
     previous: (p) => {
       if (!p.previous) return undefined;
       if (!IS_CONTROL_SITE) return p.previous.revenue;
-      return p.previous.mmFees === undefined ? undefined : p.previous.revenue + p.previous.mmFees;
+      const mm = p.previous.mmNet ?? p.previous.mmFees;
+      return mm === undefined ? undefined : p.previous.revenue + mm;
     } },
   { value: "avgFee", label: "Average fee", title: "Daily average swap fee in bps, by recipient", series: "Average fee",
     color: FEE_PARTS[0].color, empty: "No swaps in this period", format: bps,
@@ -162,8 +169,9 @@ interface Row extends Partial<FeeSplit>, EarnerSplit {
   date: string; value: number; label: string; rebalanceCount?: number; split?: FeeSplit;
   /** The day's fees by earner, on the fees chart. */
   earners?: EarnerSplit;
-  /** Fee bypasses stacked on the day's swaps, when the chart shows them. */
-  bypass?: number;
+  /** Conversions stacked on the day's swaps, when the chart shows them: fee paid, and no fee. */
+  paid?: number;
+  free?: number;
 }
 
 function ChartTooltip({ active, payload, series, color, format }: {
@@ -188,9 +196,10 @@ function ChartTooltip({ active, payload, series, color, format }: {
   return (
     <div className="rounded-lg border border-border bg-card px-3 py-2 text-xs shadow-md">
       <p className="text-muted-foreground mb-1">{shortDate(row.date)}</p>
-      {line(series, format(row.value), row.bypass !== undefined ? color : undefined)}
-      {row.bypass !== undefined && line(BYPASS.label, format(row.bypass), BYPASS.color)}
-      {row.bypass !== undefined && line("Both", format(row.value + row.bypass))}
+      {line(series, format(row.value), row.paid !== undefined ? color : undefined)}
+      {row.paid !== undefined && line(PAID_BYPASS.label, format(row.paid), PAID_BYPASS.color)}
+      {row.paid !== undefined && line("Counted volume", format(row.value + row.paid))}
+      {row.free !== undefined && row.free > 0 && line(BYPASS.label, format(row.free), BYPASS.color)}
       {row.split && FEE_PARTS.map((part) => line(part.label, bps(row.split![part.key]), part.color))}
       {row.earners && EARNER_PARTS.map((part) => line(part.label, money(row.earners![part.key] ?? 0), part.color))}
       {row.rebalanceCount !== undefined && line("Rebalances", String(row.rebalanceCount))}
@@ -205,8 +214,8 @@ export function DailyChart({ daily, metric, days }: { daily: Day[] | undefined; 
   const stacked = metric === "avgFee";
   const byEarner = metric === "fees";
   const withBypass = metric === "volume" && showsBypass(daily, days);
-  // The bar's height: with bypasses stacked on it, the day's swaps and bypasses together.
-  const height = (d: Day) => (withBypass ? volumeBar(d, true).total : m.pick(d) ?? 0);
+  // The bar's height: with conversions stacked on it, every category together.
+  const height = (d: Day) => (withBypass ? volumeBar(d, IS_CONTROL_SITE).total : m.pick(d) ?? 0);
 
   // An older Worker does not send the field at all: that is unknown, not zero.
   const unavailable = shown.length > 0 && shown.every((d) => m.pick(d) === undefined);
@@ -220,7 +229,7 @@ export function DailyChart({ daily, metric, days }: { daily: Day[] | undefined; 
     return {
       date: d.date,
       value,
-      bypass: withBypass ? volumeBar(d, true).bypass : undefined,
+      ...(withBypass ? (({ paid, free }) => ({ paid, free: IS_CONTROL_SITE ? free : undefined }))(volumeBar(d, IS_CONTROL_SITE)) : {}),
       // On the bps chart the unit is in the title, and "16.25 bps" wraps above a narrow bar.
       label: top > 0 && (labelAll || top === peak) ? (stacked ? top.toFixed(2) : m.format(top)) : "",
       rebalanceCount: metric === "rebalances" ? d.rebalanceCount : undefined,
@@ -268,9 +277,14 @@ export function DailyChart({ daily, metric, days }: { daily: Day[] | undefined; 
         )) : withBypass ? [
           // The swaps keep their rounded top on a day with no bypass over them.
           <Bar key="value" dataKey="value" stackId="volume" fill={m.color} {...bar}>
-            {rows.map((r) => <Cell key={r.date} {...({ radius: r.bypass ? 0 : ROUND } as object)} />)}
+            {rows.map((r) => <Cell key={r.date} {...({ radius: r.paid || r.free ? 0 : ROUND } as object)} />)}
           </Bar>,
-          <Bar key="bypass" dataKey="bypass" stackId="volume" fill={BYPASS.color} fillOpacity={0.7} radius={ROUND} {...bar}>{top}</Bar>,
+          <Bar key="paid" dataKey="paid" stackId="volume" fill={PAID_BYPASS.color} {...bar}>
+            {rows.map((r) => <Cell key={r.date} {...({ radius: r.free ? 0 : ROUND } as object)} />)}
+            {!IS_CONTROL_SITE && top}
+          </Bar>,
+          // The label rides the top of the stack.
+          ...(IS_CONTROL_SITE ? [<Bar key="free" dataKey="free" stackId="volume" fill={BYPASS.color} fillOpacity={0.4} radius={ROUND} {...bar}>{top}</Bar>] : []),
         ] : (
           <Bar dataKey="value" fill={m.color} radius={ROUND} {...bar}>{top}</Bar>
         )}

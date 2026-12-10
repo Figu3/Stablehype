@@ -42,18 +42,52 @@ export const amount =(v: number | null) =>
 export const money = (v: number) => (v === 0 ? "$0" : Math.abs(v) < 10 ? `$${v.toFixed(2)}` : formatUSD(v));
 
 /**
- * What the market maker, Sève, took on Base rebalances. An older Worker sends the reserve's result
- * only, which also holds what outside callers of rebalanceSwap took.
+ * What the market maker, Sève, kept on its Base rebalances: at par after its exit and gas. A Worker
+ * that does not send the net sends the haircut alone (mmFees), and an older one still the reserve's
+ * result only, which also holds what outside callers of rebalanceSwap took.
  */
-export const mmFeesOf = (p: ClearV1Period) => p.mmFees ?? -p.revenue.rebalanceResult;
+export const mmFeesOf = (p: ClearV1Period) => p.mmNet ?? p.mmFees ?? -p.revenue.rebalanceResult;
+
+const signed = (v: number) => `${v < 0 ? "-" : "+"}${money(Math.abs(v))}`;
+const rebalances = (n: number) => `${n} ${n === 1 ? "rebalance" : "rebalances"}`;
+
+/**
+ * One line on how Sève's result splits by exit lane, or null when there is nothing to split. A DEX
+ * exit sells the USDT inside the rebalance tx, under the redemption price it paid when the pool is
+ * cheaper: its bps are what the lane made on the USDC it supplied.
+ */
+export function mmNote(p: ClearV1Period): string | null {
+  const m = p.mmResult;
+  if (!m || m.dex.rebalances + m.issuer.rebalances === 0) return null;
+  const parts: string[] = [];
+  if (m.issuer.rebalances > 0) parts.push(`issuer lane ${signed(m.issuer.net)} on ${rebalances(m.issuer.rebalances)}`);
+  if (m.dex.rebalances > 0) {
+    const b = inBps(m.dex.net, m.dex.volume);
+    parts.push(`DEX exit lane ${signed(m.dex.net)} on ${rebalances(m.dex.rebalances)}${b === null ? "" : ` (${b.toFixed(2)} bps)`}`);
+  }
+  parts.push(`gas ${signed(-m.gasUsd)}`);
+  return `MM net ${money(m.net)}: ${parts.join(", ")}; haircut before any exit ${money(m.haircut)}`;
+}
+
+/** Fee bypasses that paid nothing: what is left of the period's bypasses after the paid ones. */
+const freeBypass = (b: NonNullable<ClearV1Period["feeBypass"]>) =>
+  ({ txs: b.txs - (b.paidTxs ?? 0), volume: b.volume - (b.paidVolume ?? 0) });
 
 /** One line on the period's fee bypasses, or null when there is none to report. */
 export function feeBypassNote(p: ClearV1Period): string | null {
   const b = p.feeBypass;
   if (!b || b.txs === 0) return null;
-  return `${b.txs} fee ${b.txs === 1 ? "bypass" : "bypasses"}, ${money(b.volume)} deposited as one asset and withdrawn as another in the same transaction: `
-    + `not counted as swap volume, ${money(b.fees)} paid to the treasury`;
+  const head = `${b.txs} fee ${b.txs === 1 ? "bypass" : "bypasses"}, ${money(b.volume)} deposited as one asset and withdrawn as another in the same transaction, not swaps`;
+  if (b.paidTxs === undefined) return `${head}: ${money(b.fees)} paid to the treasury`;
+  const free = freeBypass(b);
+  const parts = [];
+  if (b.paidTxs > 0) parts.push(`${money(b.paidVolume ?? 0)} in ${b.paidTxs} that paid the fee, counted as volume apart from swaps`);
+  if (free.txs > 0) parts.push(`${money(free.volume)} in ${free.txs} that paid nothing, not counted`);
+  return `${head}: ${parts.join("; ")}; ${money(b.fees)} paid to the treasury`;
 }
+
+/** Volume that earns the protocol: swaps, plus single-asset conversions that paid the fee. */
+export const countedVolume = (p: ClearV1Period) => p.swapVolume + (p.feeBypass?.paidVolume ?? 0);
 
 /**
  * One line on the period's rebalances by outside callers, or null when there is none. rebalanceSwap
@@ -67,21 +101,32 @@ export function outsideRebalanceNote(p: ClearV1Period): string | null {
 }
 
 /**
- * A day's bar on the volume chart: its swaps, and the fee bypasses stacked on them where they are
- * shown. A bypass converts one asset into another through the reserve like a swap does, so it sits
- * beside swap volume, as its own figure and never inside it.
+ * A day's bar on the volume chart, each category apart: its swaps, the single-asset conversions that
+ * paid the fee (volume that earns, shown on both sites), and the fee bypasses that paid nothing,
+ * where those are shown. A bypass converts one asset into another like a swap, but is never a swap.
  */
-export function volumeBar(d: { swapVolume: number; feeBypassVolume?: number }, showBypass: boolean) {
-  const bypass = showBypass ? d.feeBypassVolume ?? 0 : 0;
-  return { swaps: d.swapVolume, bypass, total: d.swapVolume + bypass };
+export function volumeBar(d: { swapVolume: number; feeBypassVolume?: number; feeBypassPaidVolume?: number }, showFree: boolean) {
+  const paid = d.feeBypassPaidVolume ?? 0;
+  const free = showFree ? Math.max(0, (d.feeBypassVolume ?? 0) - paid) : 0;
+  return { swaps: d.swapVolume, paid, free, total: d.swapVolume + paid + free };
 }
 
-/** The line under the volume tile: the swaps, and the period's fee bypasses where they are shown. */
-export function volumeSub(p: ClearV1Period, showBypass: boolean): string {
-  const swaps = `${p.swapCount} ${p.swapCount === 1 ? "swap" : "swaps"}`;
+/**
+ * The line under the volume tile: the swaps, the conversions that paid a fee (counted, a category of
+ * their own), and where they are shown the bypasses that paid nothing (not counted).
+ */
+export function volumeSub(p: ClearV1Period, showFree: boolean): string {
+  let line = `${p.swapCount} ${p.swapCount === 1 ? "swap" : "swaps"}`;
   const b = p.feeBypass;
-  if (!showBypass || !b || b.txs === 0) return swaps;
-  return `${swaps}, plus ${money(b.volume)} in ${b.txs} fee ${b.txs === 1 ? "bypass" : "bypasses"}`;
+  if (!b || b.txs === 0) return line;
+  if (b.paidTxs) {
+    line += `, plus ${money(b.paidVolume ?? 0)} in ${b.paidTxs} single-asset ${b.paidTxs === 1 ? "conversion" : "conversions"} that paid a fee`;
+  }
+  const free = b.paidTxs === undefined ? b : freeBypass(b);
+  if (showFree && free.txs > 0) {
+    line += `; ${money(free.volume)} in ${free.txs} fee ${free.txs === 1 ? "bypass" : "bypasses"} that paid nothing, not counted`;
+  }
+  return line;
 }
 
 /** A window of the activity panel: a count of UTC days ending today, or everything indexed. */

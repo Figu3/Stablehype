@@ -34,6 +34,40 @@ const swap = (tx: string, date: string, units: number, extra: object = {}) => ({
 });
 
 describe("clear-v1 overview", () => {
+  it("nets Sève's haircut against its exit and gas: a DEX sale under the redemption price shows as a loss", async () => {
+    // Shaped on tx 0xdf2769c4 of 2026-12-10: 10,794 USDC in, 10,798.32 USDT out, 10,796.16 USDT sold for 10,791.11 USDC.
+    const now = Math.floor(Date.now() / 1000);
+    const safe = "0x7552b3764b5e34a4d15565836885daa50c35ab85";
+    const { db } = fakeDb((sql) => {
+      if (sql.includes("FROM cache")) return null;
+      if (sql.includes("kind = 'rebalance' AND contract")) {
+        return [{ tx_hash: "0xa", timestamp: now, token_in: USDC, token_out: USDT, amount_in_raw: "10794000000", amount_out_raw: "10798320000" }];
+      }
+      if (sql.includes("FROM seve_transfers")) {
+        return [
+          { tx_hash: "0xa", timestamp: now, token: USDT, direction: "out", amount_raw: "10796160000" },
+          { tx_hash: "0xa", timestamp: now, token: USDC, direction: "in", amount_raw: "10791110000" },
+        ];
+      }
+      if (sql.includes("FROM clear_v1_gas_txs") && sql.includes("category = 'rebalance'")) return [{ timestamp: now, usd: 0.33 }];
+      if (sql.includes("FROM clear_v1_events") && sql.includes("kind IN")) {
+        return [{ ...swap("0xa", day(0), 0), kind: "rebalance", actor: safe, token_in: USDC, token_out: USDT,
+          amount_in_raw: "10794000000", amount_out_raw: "10798320000", volume_units: 10_794 }];
+      }
+      return [];
+    });
+    const body = await (await handleClearV1Overview(db)).json() as {
+      periods: { days: number; mmFees: number; mmNet: number; mmResult: { dex: { net: number }; gasUsd: number } }[];
+      daily: { date: string; mmFees: number; mmNet: number }[];
+    };
+    const today = body.periods.find((p) => p.days === 1)!;
+    expect(today.mmFees).toBeCloseTo(4.32, 6); // the haircut alone, as before
+    expect(today.mmResult.dex.net).toBeCloseTo(-0.73, 6);
+    expect(today.mmResult.gasUsd).toBeCloseTo(0.33, 6);
+    expect(today.mmNet).toBeCloseTo(-1.06, 6);
+    expect(body.daily.at(-1)!.mmNet).toBeCloseTo(-1.06, 6);
+  });
+
   it("excludes yesterday from the 1-day window and counts a two-leg swap once", async () => {
     const events = [
       swap("0xa", day(0), 100),
@@ -99,7 +133,7 @@ describe("clear-v1 overview", () => {
     expect(p(90).swapVolume).toBe(160);
     expect(p(90).rebalanceVolume).toBe(0);
     // History starts 40 days back: it covers the 7 and 14 day windows whole, but not the 30 days before the last 30.
-    expect(p(7).previous).toEqual({ swapVolume: 0, revenue: 0, rebalanceVolume: 0, mmFees: 0 });
+    expect(p(7).previous).toEqual({ swapVolume: 0, revenue: 0, rebalanceVolume: 0, mmFees: 0, mmNet: 0, feeBypassPaidVolume: 0 });
     expect(p(30).previous).toBeNull();
   });
 

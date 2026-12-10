@@ -1,4 +1,6 @@
-import { computeRevenue, computeVolume, type BlpPrices, type MetricEvent } from "../lib/clear-v1-metrics";
+import { computeFeeBypass, computeRevenue, computeVolume, type BlpPrices, type MetricEvent } from "../lib/clear-v1-metrics";
+import { loadRegistry } from "../lib/clear-v1-registry";
+import { loadMm, mmWindow } from "../lib/seve-mm";
 import { SEVE_SAFES } from "@shared/lib/clear-v1-config";
 
 const MAX_SPAN_S = 7 * 86_400;
@@ -20,7 +22,8 @@ export async function handleClearV1Window(db: D1Database, url: URL): Promise<Res
     return json({ error: "from and to must be unix seconds, from < to, span <= 7 days" }, 400);
   }
   try {
-    const [priceRows, eventRows, synced] = await Promise.all([
+    const { registry } = await loadRegistry(db);
+    const [priceRows, eventRows, synced, mmInputs] = await Promise.all([
       db.prepare("SELECT date, blp_redemption_price p FROM clear_v1_snapshots WHERE blp_redemption_price IS NOT NULL")
         .all<{ date: string; p: number }>(),
       db.prepare(
@@ -33,6 +36,7 @@ export async function handleClearV1Window(db: D1Database, url: URL): Promise<Res
       db.prepare("SELECT last_success FROM cron_health WHERE job_name = ?")
         .bind(EVENTS_CRON_JOB).first<{ last_success: number | null }>()
         .catch(() => null),
+      loadMm(db, (t) => registry.tokens[t]?.decimals),
     ]);
     const prices: BlpPrices = new Map(priceRows.results.map((r) => [r.date, r.p]));
     const events = eventRows.results;
@@ -47,7 +51,12 @@ export async function handleClearV1Window(db: D1Database, url: URL): Promise<Res
       swapVolume: computeVolume(swaps, prices).swapVolume,
       swapCount: new Set(swaps.map((s) => s.tx_hash)).size,
       revenue,
+      // Single-asset conversions that paid the fee: fee-earning volume, a category apart from swaps.
+      feeBypassPaidVolume: computeFeeBypass(events, prices).paidVolume,
+      // The haircut Sève's rebalances paid in units, before its exit.
       mmFees: -computeRevenue(seveRebalances, prices).rebalanceResult || 0,
+      // What Sève kept at par after its exit and gas, lane by lane.
+      mm: mmWindow(mmInputs.rebalances, mmInputs.exits, mmInputs.gas, from, to),
       eventsSyncedAt: synced?.last_success ?? null,
     });
   } catch (err) {

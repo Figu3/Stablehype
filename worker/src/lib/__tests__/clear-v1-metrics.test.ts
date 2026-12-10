@@ -84,13 +84,23 @@ describe("computeFeeBypass", () => {
   // Tx 0xfa02a6d8 of 2026-12-07: 58,209.82 USDC in, 58,233.12 USDT out, 1 bp to the treasury on each leg.
   const deposit = ev({ tx_hash: "0xb", kind: "deposit", token_in: USDC, volume_token: USDC, volume_units: 58_209.820577, fee_token: USDC, fee_treasury_units: 5.820982 });
   const withdraw = ev({ tx_hash: "0xb", kind: "withdraw", token_out: USDT, volume_token: USDT, volume_units: 58_233.119066, fee_token: USDT, fee_treasury_units: 5.823894 });
-  const none = { txs: 0, volume: 0, fees: 0 };
+  const none = { txs: 0, volume: 0, fees: 0, paidTxs: 0, paidVolume: 0 };
 
   it("pairs a single-asset deposit with a withdrawal of another asset on the same reserve in one tx", () => {
     const b = computeFeeBypass([deposit, withdraw, ev({ volume_units: 100 })], new Map());
     expect(b.txs).toBe(1);
     expect(b.volume).toBeCloseTo(58_209.820577, 6); // the deposit leg, never both
     expect(b.fees).toBeCloseTo(11.644876, 6);
+  });
+  it("counts the volume of a conversion that paid the single-asset fee apart, as fee-earning volume", () => {
+    const paid = computeFeeBypass([deposit, withdraw], new Map());
+    expect(paid.paidTxs).toBe(1);
+    expect(paid.paidVolume).toBeCloseTo(58_209.820577, 6);
+    // 2026-12-07 23:17: the fee at 0, nothing to the treasury: not volume that earns.
+    const free = computeFeeBypass([{ ...deposit, fee_treasury_units: 0 }, { ...withdraw, fee_treasury_units: null }], new Map());
+    expect(free.txs).toBe(1);
+    expect(free.paidTxs).toBe(0);
+    expect(free.paidVolume).toBe(0);
   });
   it("leaves a deposit or a withdrawal on its own alone", () => {
     expect(computeFeeBypass([deposit], new Map())).toEqual(none);

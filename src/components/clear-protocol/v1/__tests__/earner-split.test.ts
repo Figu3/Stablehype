@@ -21,6 +21,10 @@ describe("dayEarnerSplit", () => {
     const e = dayEarnerSplit(day({ singleAssetFees: 11.65, flashLpFees: 0 }))!;
     expect(e).toEqual({ lpFee: 2.56, treasuryFee: 3.2, singleAssetFee: 11.65, mmFee: 277.69 });
   });
+  it("takes the MM's net after its exit and gas over the haircut when the Worker sends it", async () => {
+    const { dayEarnerSplit } = await load("control");
+    expect(dayEarnerSplit(day({ singleAssetFees: 0, mmNet: -12.5 }))!.mmFee).toBe(-12.5);
+  });
   it("never shows MM fees on the investor page", async () => {
     const { dayEarnerSplit, EARNER_PARTS } = await load(undefined);
     expect(dayEarnerSplit(day({ singleAssetFees: 11.65 }))!.mmFee).toBeUndefined();

@@ -120,18 +120,25 @@ export function feeBypassKeys(events: BypassLeg[]): Set<string> {
 export const isFeeBypassLeg = (e: BypassLeg, keys: Set<string>) =>
   keys.has(legKey(e)) && (depositedAsset(e) ?? withdrawnAsset(e)) != null;
 
-/** Bypass txs, what went in through them (the deposit legs) and the single-asset fees they paid, at par. */
+/**
+ * Bypass txs, what went in through them (the deposit legs) and the single-asset fees they paid, at
+ * par. `paidTxs` and `paidVolume` are the ones that paid the treasury a fee: volume that earns the
+ * protocol, counted with swap volume as a category of its own. One that paid nothing is not.
+ */
 export function computeFeeBypass(events: MetricEvent[], prices: BlpPrices) {
   const keys = feeBypassKeys(events);
-  const txs = new Set<string>();
-  let volume = 0, fees = 0;
+  const perTx = new Map<string, { volume: number; fees: number }>();
   for (const e of events) {
     if (!isFeeBypassLeg(e, keys)) continue;
-    txs.add(e.tx_hash);
-    fees += (e.fee_treasury_units ?? 0) * priceOn(e.fee_token, e.date, prices);
-    if (e.kind === "deposit") volume += (e.volume_units ?? 0) * priceOn(e.volume_token, e.date, prices);
+    const t = perTx.get(e.tx_hash) ?? { volume: 0, fees: 0 };
+    t.fees += (e.fee_treasury_units ?? 0) * priceOn(e.fee_token, e.date, prices);
+    if (e.kind === "deposit") t.volume += (e.volume_units ?? 0) * priceOn(e.volume_token, e.date, prices);
+    perTx.set(e.tx_hash, t);
   }
-  return { txs: txs.size, volume, fees };
+  const all = [...perTx.values()];
+  const paid = all.filter((t) => t.fees > 0);
+  const sum = (ts: typeof all, k: "volume" | "fees") => ts.reduce((a, t) => a + t[k], 0);
+  return { txs: all.length, volume: sum(all, "volume"), fees: sum(all, "fees"), paidTxs: paid.length, paidVolume: sum(paid, "volume") };
 }
 
 /**

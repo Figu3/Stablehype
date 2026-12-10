@@ -50,12 +50,23 @@ interface Send {
   amount: number;
 }
 
+/**
+ * Within one transaction, sends before receipts. A pool can pay out before it pulls in (Sève's USDG
+ * sales of 2026-12-10 log the USDC first): read in log order, the receipt would pair with the send
+ * of the transaction before. Transactions keep their chain order.
+ */
+function sendsFirst(transfers: Transfer[]): Transfer[] {
+  const byTx = new Map<string, Transfer[]>();
+  for (const t of transfers) byTx.set(t.txHash, [...(byTx.get(t.txHash) ?? []), t]);
+  return [...byTx.values()].flatMap((ts) => [...ts.filter((t) => t.direction === "out"), ...ts.filter((t) => t.direction === "in")]);
+}
+
 /** `transfers` in chain order. */
 export function pairConversions(transfers: Transfer[], issuerTokens: readonly string[] = SEVE_ISSUER_TOKENS) {
   const pending = new Map<string, Send[]>();
   const conversions: Conversion[] = [];
   let unpaired = 0;
-  for (const t of transfers) {
+  for (const t of sendsFirst(transfers)) {
     if (t.direction === "out") {
       pending.set(t.token, [...(pending.get(t.token) ?? []), { txHash: t.txHash, amount: t.amount }]);
       continue;
