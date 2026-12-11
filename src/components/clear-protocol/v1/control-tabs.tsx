@@ -6,7 +6,7 @@ import { useClearV1Gas, type ClearV1Overview } from "@/hooks/use-clear-v1";
 import { ClearProtocolPanel } from "../clear-protocol-panel";
 import { SeveSection } from "../seve-section";
 import { ActivityFeed } from "./activity-feed";
-import { GasTable } from "./gas-table";
+import { GasPanel } from "./gas-panel";
 import { OracleFeeds } from "./oracle-feeds";
 import { PoolsTable } from "./pools-table";
 
@@ -21,7 +21,7 @@ export function ControlTabs({ overview, overviewContent }: {
       <TabsList variant="line" className="max-w-full overflow-x-auto overflow-y-hidden justify-start">
         <TabsTrigger value="overview" className="text-sm">Overview</TabsTrigger>
         <TabsTrigger value="pools" className="text-sm">Pools</TabsTrigger>
-        <TabsTrigger value="ops" className="text-sm">Ops</TabsTrigger>
+        <TabsTrigger value="gas" className="text-sm">Gas</TabsTrigger>
         <TabsTrigger value="activity" className="text-sm">Activity</TabsTrigger>
         <TabsTrigger value="seve" className="text-sm">Sève</TabsTrigger>
         <TabsTrigger value="history" className="text-sm">v0.2 history</TabsTrigger>
@@ -31,17 +31,17 @@ export function ControlTabs({ overview, overviewContent }: {
         {overviewContent}
       </TabsContent>
 
-      <TabsContent value="pools" className="pt-4">
+      <TabsContent value="pools" className="space-y-8 pt-4">
         {overview && <PoolsTable overview={overview} />}
+        {overview?.state && <OracleFeeds state={overview.state} />}
       </TabsContent>
 
-      <TabsContent value="ops" className="space-y-8 pt-4">
+      <TabsContent value="gas" className="pt-4">
         {gasQuery.data ? (
-          <GasTable gas={gasQuery.data} />
+          <GasPanel gas={gasQuery.data} />
         ) : gasQuery.isError ? (
           <p className="text-sm text-muted-foreground">Gas data unavailable</p>
         ) : null}
-        {overview?.state && <OracleFeeds state={overview.state} />}
       </TabsContent>
 
       <TabsContent value="activity" className="pt-4">

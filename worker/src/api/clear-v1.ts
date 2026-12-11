@@ -398,9 +398,9 @@ export async function handleClearV1Gas(db: D1Database): Promise<Response> {
       .prepare(
         `SELECT wallet, date, COUNT(*) txs, SUM(failed) failed, SUM(gas_cost_eth) gas_eth,
                 SUM(value_eth) value_eth, SUM(gas_cost_usd) gas_usd
-         FROM clear_v1_gas_txs WHERE date >= ? GROUP BY wallet, date ORDER BY date`
+         FROM clear_v1_gas_txs GROUP BY wallet, date ORDER BY date`
       )
-      .bind(sinceDate(30))
+      // All history, not 30 days: the Gas tab charts the protocol's total cost since indexing began.
       .all<{ wallet: string; date: string; txs: number; failed: number; gas_eth: number; value_eth: number; gas_usd: number | null }>();
 
     const txPrices = await db
@@ -441,7 +441,7 @@ export async function handleClearV1Gas(db: D1Database): Promise<Response> {
             failed: sum(ds, (d) => d.failed),
           };
         }),
-        daily: days.map((d) => ({ date: d.date, eth: d.gas_eth + d.value_eth, txs: d.txs })),
+        daily: days.map((d) => ({ date: d.date, eth: d.gas_eth + d.value_eth, usd: d.gas_usd ?? 0, txs: d.txs })),
       };
     });
     return ok({ wallets, updatedAt: state?.updatedAt ?? null });

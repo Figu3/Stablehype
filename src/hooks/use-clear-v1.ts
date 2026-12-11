@@ -193,7 +193,8 @@ export interface ClearV1GasWallet {
   runwayDays: number | null;
   runwayDaysAtP95Gas: number | null;
   spend: { days: number; eth: number; usd: number; txs: number; failed: number }[];
-  daily: { date: string; eth: number; txs: number }[];
+  /** Every day with a tx since indexing began. `usd` is gas only, at the ETH price of each tx; absent from an older Worker. */
+  daily: { date: string; eth: number; usd?: number; txs: number }[];
 }
 
 export interface ClearV1Gas {
