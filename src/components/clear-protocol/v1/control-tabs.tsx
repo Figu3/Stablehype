@@ -3,7 +3,6 @@
 import type { ReactNode } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useClearV1Gas, type ClearV1Overview } from "@/hooks/use-clear-v1";
-import { ClearProtocolPanel } from "../clear-protocol-panel";
 import { SeveSection } from "../seve-section";
 import { ActivityFeed } from "./activity-feed";
 import { GasPanel } from "./gas-panel";
@@ -24,7 +23,6 @@ export function ControlTabs({ overview, overviewContent }: {
         <TabsTrigger value="gas" className="text-sm">Gas</TabsTrigger>
         <TabsTrigger value="activity" className="text-sm">Activity</TabsTrigger>
         <TabsTrigger value="seve" className="text-sm">Sève</TabsTrigger>
-        <TabsTrigger value="history" className="text-sm">v0.2 history</TabsTrigger>
       </TabsList>
 
       <TabsContent value="overview" className="space-y-8 pt-4">
@@ -50,10 +48,6 @@ export function ControlTabs({ overview, overviewContent }: {
 
       <TabsContent value="seve" className="pt-4">
         <SeveSection />
-      </TabsContent>
-
-      <TabsContent value="history" className="pt-4">
-        <ClearProtocolPanel />
       </TabsContent>
     </Tabs>
   );
