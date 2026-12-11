@@ -121,8 +121,9 @@ function GasContent({ gas }: { gas: ClearV1Gas }) {
               <ComposedChart data={rows} margin={{ top: 8, right: 4, bottom: 0, left: 4 }}>
                 <XAxis dataKey="date" tickFormatter={shortDate} tick={TICK} axisLine={false} tickLine={false}
                   interval="preserveStartEnd" minTickGap={28} />
-                <YAxis yAxisId="day" tickFormatter={money} tick={TICK} axisLine={false} tickLine={false} width={56} />
-                <YAxis yAxisId="cum" orientation="right" tickFormatter={money} tick={TICK} axisLine={false} tickLine={false} width={56} />
+                <YAxis yAxisId="day" orientation="right" tickFormatter={money} tick={TICK} axisLine={false} tickLine={false} width={56} />
+                {/* The running total has its own scale but no axis: its values show on hover. */}
+                <YAxis yAxisId="cum" hide />
                 <Tooltip content={<GasTooltip />} cursor={{ fill: "rgba(161, 161, 170, 0.1)" }} />
                 {shown.map((c, i) => (
                   <Bar key={c.key} yAxisId="day" dataKey={c.key} stackId="gas" fill={c.color} maxBarSize={28}
@@ -134,7 +135,7 @@ function GasContent({ gas }: { gas: ClearV1Gas }) {
             </ResponsiveContainer>
           )}
           <p className="mt-2 text-xs text-muted-foreground">
-            Gas paid by the protocol&apos;s own wallets, at the ETH price of each tx. Bars per day (left axis), running total (right axis).
+            Gas paid by the protocol&apos;s own wallets, at the ETH price of each tx. Bars per day, with the running total as a line: hover a day for both.
           </p>
         </div>
       </div>
