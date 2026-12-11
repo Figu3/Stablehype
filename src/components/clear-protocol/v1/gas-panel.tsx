@@ -1,7 +1,7 @@
 "use client";
 
 import { Bar, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { ClearV1Gas } from "@/hooks/use-clear-v1";
+import { useClearV1Gas, type ClearV1Gas } from "@/hooks/use-clear-v1";
 import { GasTable } from "./gas-table";
 import { money, shortDate } from "./helpers";
 
@@ -75,8 +75,15 @@ function Tile({ label, value, note }: { label: string; value: string; note: stri
   );
 }
 
-/** The control center's Gas tab: what the protocol's own wallets spend on gas, then each wallet's runway. */
-export function GasPanel({ gas }: { gas: ClearV1Gas }) {
+/** The control center's /gas/ page: what the protocol's own wallets spend on gas, then each wallet's runway. */
+export function GasPanel() {
+  const query = useClearV1Gas();
+  if (query.isError && !query.data) return <p className="text-sm text-muted-foreground">Gas data unavailable</p>;
+  if (!query.data) return <div className="h-72 bg-muted/50 rounded-xl animate-pulse" />;
+  return <GasContent gas={query.data} />;
+}
+
+function GasContent({ gas }: { gas: ClearV1Gas }) {
   const rows = dailyRows(gas);
   // An older Worker sends no USD per day: that is unknown, not zero.
   const hasUsd = gas.wallets.some((w) => w.daily.some((d) => d.usd !== undefined));

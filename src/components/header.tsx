@@ -23,6 +23,7 @@ const NAV_ITEMS = [
     ? [
         { href: "/arb/", label: "Arb" },
         { href: "/seve/", label: "Sève" },
+        { href: "/gas/", label: "Gas" },
       ]
     : []),
 ];

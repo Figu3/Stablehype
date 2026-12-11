@@ -1,5 +1,4 @@
 import type { MetadataRoute } from "next";
-import { TRACKED_STABLECOINS } from "@shared/lib/stablecoins";
 
 export const dynamic = "force-static";
 
@@ -41,14 +40,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
     priority: 0.4,
   }));
 
-  const stablecoinPages: MetadataRoute.Sitemap = TRACKED_STABLECOINS.map(
-    (coin) => ({
-      url: `https://stablehype.com/stablecoin/${coin.id}/`,
-      lastModified: new Date(),
-      changeFrequency: "daily" as const,
-      priority: 0.6,
-    })
-  );
-
-  return [...staticPages, ...methodologyPages, ...stablecoinPages];
+  return [...staticPages, ...methodologyPages];
 }
