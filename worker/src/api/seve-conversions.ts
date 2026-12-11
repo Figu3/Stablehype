@@ -13,7 +13,7 @@ import { SEVE_ISSUER_TOKENS } from "@shared/lib/clear-v1-config";
  * the USDG still exists, so it must not count as burnt.
  *
  * A conversion is one stablecoin going out and another coming back. Sends of the receipt's own
- * transaction are a swap and pair with it whatever the amounts. Otherwise nothing on-chain ties
+ * transaction are a swap: the run of them closest to it in amount pairs with it, the rest wait. Otherwise nothing on-chain ties
  * the two legs, so they are paired by amount: a receipt takes the run of pending sends of another
  * stablecoin whose total is closest to it, within `TOLERANCE`. Two sends can be paid back at once,
  * or one by one. A receipt that pairs with nothing is counted, not guessed.
@@ -77,8 +77,19 @@ export function pairConversions(transfers: Transfer[], issuerTokens: readonly st
       if (token === t.token) continue;
       const sameTx = sends.map((s, i) => (s.txHash === t.txHash ? i : -1)).filter((i) => i >= 0);
       if (sameTx.length > 0) {
-        const [start, end] = [sameTx[0], sameTx[sameTx.length - 1]];
-        match = { token, start, end, total: sends.slice(start, end + 1).reduce((a, x) => a + x.amount, 0), swap: true };
+        // One tx can hold a swap and a send to the issuer (2026-12-11, 0x1f6e90fc: 50,020 USDT to
+        // Paxos, 4,328 USDT sold on a pool). The swap is the run of this tx's sends closest to the
+        // receipt; the others stay pending for the issuer's payment.
+        let best = { start: sameTx[0], end: sameTx[0], total: 0, gap: Infinity };
+        for (let i = 0; i < sameTx.length; i++) {
+          let total = 0;
+          for (let j = i; j < sameTx.length; j++) {
+            total += sends[sameTx[j]].amount;
+            const gap = Math.abs(total - t.amount);
+            if (j - i === sameTx[j] - sameTx[i] && gap < best.gap) best = { start: sameTx[i], end: sameTx[j], total, gap };
+          }
+        }
+        match = { token, start: best.start, end: best.end, total: best.total, swap: true };
         break;
       }
       for (let start = 0; start < sends.length; start++) {
