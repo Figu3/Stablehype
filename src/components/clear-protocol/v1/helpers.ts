@@ -39,7 +39,8 @@ export const amount =(v: number | null) =>
   v === null ? STALE : v.toLocaleString("en-US", { maximumFractionDigits: 0 });
 
 /** Dollars that keep their cents under $10: fees run to cents a day and must not round to "$6". */
-export const money = (v: number) => (v === 0 ? "$0" : Math.abs(v) < 10 ? `$${v.toFixed(2)}` : formatUSD(v));
+export const money = (v: number): string =>
+  v < 0 ? `-${money(-v)}` : v === 0 ? "$0" : v < 10 ? `$${v.toFixed(2)}` : formatUSD(v);
 
 /**
  * What the market maker, Sève, kept on its Base rebalances: at par after its exit and gas. A Worker

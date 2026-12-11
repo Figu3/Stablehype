@@ -169,6 +169,8 @@ interface Row extends Partial<FeeSplit>, EarnerSplit {
   date: string; value: number; label: string; rebalanceCount?: number; split?: FeeSplit;
   /** The day's fees by earner, on the fees chart. */
   earners?: EarnerSplit;
+  /** The earner drawn last above zero: it carries the rounded top and the label. A loss is drawn below zero. */
+  topEarner?: EarnerPart;
   /** Conversions stacked on the day's swaps, when the chart shows them: fee paid, and no fee. */
   paid?: number;
   free?: number;
@@ -237,6 +239,7 @@ export function DailyChart({ daily, metric, days }: { daily: Day[] | undefined; 
       ...split,
       earners,
       ...earners,
+      topEarner: earners && [...EARNER_PARTS].reverse().find((part) => (earners[part.key] ?? 0) > 0)?.key,
     };
   });
   // A rate averages over the volume behind it, not over days: a quiet day must not count as much as a busy one.
@@ -249,15 +252,17 @@ export function DailyChart({ daily, metric, days }: { daily: Day[] | undefined; 
   if (unavailable) {
     return <div className="flex items-center justify-center h-52 text-sm text-muted-foreground">Data unavailable</div>;
   }
-  if (peak === 0) {
+  if (shown.every((d) => height(d) === 0)) {
     return <div className="flex items-center justify-center h-52 text-sm text-muted-foreground">{m.empty}</div>;
   }
   const bar = { maxBarSize: 44, isAnimationActive: false } as const;
   const top = <LabelList dataKey="label" position="top" fontSize={12} fill="var(--foreground)" />;
   const ROUND: [number, number, number, number] = [3, 3, 0, 0];
+  const hasLoss = byEarner && rows.some((r) => EARNER_PARTS.some((part) => (r[part.key] ?? 0) < 0));
   return (
     <ResponsiveContainer width="100%" height={208}>
-      <BarChart data={rows} margin={{ top: 20, right: withBypass ? 112 : 88, bottom: 0, left: 4 }}>
+      {/* sign: gains stack up from zero, losses (the MM on a bad day) down from it. */}
+      <BarChart data={rows} stackOffset="sign" margin={{ top: 20, right: withBypass ? 112 : 88, bottom: 0, left: 4 }}>
         <XAxis dataKey="date" tickFormatter={shortDate} tick={TICK} axisLine={false} tickLine={false}
           interval="preserveStartEnd" minTickGap={28} />
         <YAxis tickFormatter={stacked ? (v: number) => `${v}` : money} tick={TICK} axisLine={false} tickLine={false} width={56} />
@@ -269,12 +274,15 @@ export function DailyChart({ daily, metric, days }: { daily: Day[] | undefined; 
             radius={i === FEE_PARTS.length - 1 ? [3, 3, 0, 0] : 0}>
             {i === FEE_PARTS.length - 1 && top}
           </Bar>
-        )) : byEarner ? EARNER_PARTS.map((part, i) => (
-          <Bar key={part.key} dataKey={part.key} stackId="earner" fill={part.color} {...bar}
-            radius={i === EARNER_PARTS.length - 1 ? ROUND : 0}>
-            {i === EARNER_PARTS.length - 1 && top}
-          </Bar>
-        )) : withBypass ? [
+        )) : byEarner ? [
+          ...(hasLoss ? [<ReferenceLine key="zero" y={0} stroke="var(--muted-foreground)" strokeOpacity={0.5} />] : []),
+          ...EARNER_PARTS.map((part) => (
+            <Bar key={part.key} dataKey={part.key} stackId="earner" fill={part.color} {...bar}>
+              {rows.map((r) => <Cell key={r.date} {...({ radius: r.topEarner === part.key ? ROUND : 0 } as object)} />)}
+              <LabelList dataKey={(o: Record<string, unknown>) => (o.topEarner === part.key ? o.label : "")} position="top" fontSize={12} fill="var(--foreground)" />
+            </Bar>
+          )),
+        ] : withBypass ? [
           // The swaps keep their rounded top on a day with no bypass over them.
           <Bar key="value" dataKey="value" stackId="volume" fill={m.color} {...bar}>
             {rows.map((r) => <Cell key={r.date} {...({ radius: r.paid || r.free ? 0 : ROUND } as object)} />)}
