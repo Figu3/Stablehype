@@ -24,7 +24,7 @@ import { V1_DEPLOY_BLOCK, V1_LATE_EMITTERS, V1_STATIC, mergeRegistry, type V1Bas
  */
 
 const SYNC_KEY = "clear-v1-events";
-const CONFIRMATIONS = 12;
+const CONFIRMATIONS = 3; // ~36 s; mainnet reorgs deeper than 1 block are near nonexistent post-merge
 const ADDRESS_BATCH = 31; // lower if RouteMesh rejects the list
 
 async function scan(rpcUrl: string, addresses: string[], from: number, to: number): Promise<RawLog[]> {

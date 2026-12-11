@@ -231,9 +231,11 @@ async function get<T>(path: string): Promise<T> {
 }
 
 const POLL = { staleTime: 60_000, refetchInterval: 5 * 60_000 };
+/** Volume, fees and the swap feed: the events cron runs every 5 min, the API caches 60 s. */
+const FAST_POLL = { staleTime: 60_000, refetchInterval: 60_000 };
 
 export const useClearV1Overview = () =>
-  useQuery({ queryKey: ["clear-v1-overview"], queryFn: () => get<ClearV1Overview>("/api/clear-v1-overview"), ...POLL });
+  useQuery({ queryKey: ["clear-v1-overview"], queryFn: () => get<ClearV1Overview>("/api/clear-v1-overview"), ...FAST_POLL });
 
 export const useClearV1Gas = () =>
   useQuery({ queryKey: ["clear-v1-gas"], queryFn: () => get<ClearV1Gas>("/api/clear-v1-gas"), ...POLL });
@@ -280,6 +282,6 @@ export const useClearV1Activity = (kind: string | null, opts: { actors?: readonl
   return useQuery({
     queryKey: ["clear-v1-activity", params.toString()],
     queryFn: () => get<{ events: ClearV1Event[]; updatedAt: number | null; tokens: Record<string, { symbol: string; decimals: number }> }>(`/api/clear-v1-activity?${params}`),
-    ...POLL,
+    ...FAST_POLL,
   });
 };
