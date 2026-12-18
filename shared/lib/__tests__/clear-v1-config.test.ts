@@ -60,6 +60,52 @@ describe("clear v1 config", () => {
     }
   });
 
+  describe("events that are not swaps and enter through another contract", () => {
+    const ROUTER = "0x0c431a85fdfedccf63692d47f34cce4db17566aa"; // Clear's router: the actor of a routed deposit
+    const user = "0x00000000000000000000000000000000000000cc";
+
+    it("names the router or app the tx called", () => {
+      // tx 0x07fb8482: a deposit and a withdrawal on Base, entered through LiFiDiamond.
+      expect(v1EventTag(ROUTER, user, "0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae")).toEqual({ label: "LI.FI", kind: "aggregator" });
+      // tx 0xc830910d: a Diamond on LI.FI's code that hands the tokens to LiFiDiamond.
+      expect(v1EventTag(ROUTER, user, "0xb300000b72deaeb607a12d5f54773d1c19c7028d")).toEqual({ label: "LI.FI", kind: "aggregator" });
+      // tx 0x5c108075: the verified contract UTB, which goes on through Rango.
+      expect(v1EventTag(ROUTER, user, "0x1b6257cae4192e62b629efca21771be3d759183d")).toEqual({ label: "UTB", kind: "aggregator" });
+    });
+
+    it("calls an account abstraction or Safe relay entry a relayer, not an aggregator", () => {
+      expect(v1EventTag(ROUTER, user, "0x0000000071727de22e5e9d8baf0edac6f37da032")).toEqual({ label: "ERC-4337", kind: "relayer" });
+      expect(v1EventTag(ROUTER, user, "0x781388759eacb9892f60d77d9a99c9be2f7f4ada")).toEqual({ label: "Safe relay", kind: "relayer" });
+    });
+
+    it("keeps a known actor or sender ahead of the router's name", () => {
+      const bot = "0x2bef7f3be172d8f6af434f50aea5bbdd66a6ccb5";
+      expect(v1EventTag(bot, user, "0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae")).toEqual({ label: "Arb bot", kind: "mev" });
+      // Pimlico's bundler sends the tx to the EntryPoint.
+      expect(v1EventTag(ROUTER, "0x4337edb05773d3927c63f9a2734c15d03c5062bc", "0x4337084d9e255ff0702461cf8895ce9e3b5ff108")).toEqual({ label: "Pimlico", kind: "relayer" });
+    });
+
+    it("does not change where a swap is said to come from", () => {
+      const lifi = "0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae";
+      expect(v1SwapOrigin({ tx_to: lifi, tx_from: user, contract: V1_BASE_RESERVE })).toMatchObject({ label: "LI.FI", kind: "discovered" });
+      expect(v1SwapOrigin({ tx_to: lifi, tx_from: user, contract: V1_BASE_RESERVE, via_kyber: true })).toMatchObject({ label: "KyberSwap", via: "LI.FI" });
+    });
+
+    it("tags the Morpho flash arb account of 2026-12-10 and its sender", () => {
+      // tx 0x732a2d22: a delegated account called by another EOA, so it is not a self-call.
+      const account = "0xeeffee156b62fe9fb22c11b05925a7bc460a75f9";
+      const sender = "0x83153f62667b508fac7f46648da7b5ce2b78ca8a";
+      expect(v1EventTag(ROUTER, user, account)).toEqual({ label: "Arb bot", kind: "mev" });
+      expect(v1EventTag(ROUTER, sender, user)).toEqual({ label: "Arb bot", kind: "mev" });
+    });
+
+    it("tags the test wallet funded by the Mithras wallet as the team", () => {
+      const wallet = "0xff6f24873e14239c65354534326558b35fe0d8f3";
+      expect(v1EventTag(wallet, wallet, V1_BASE_RESERVE)).toEqual({ label: "Team", kind: "team" });
+      expect(v1SwapOrigin({ tx_to: ROUTER, tx_from: wallet, contract: V1_BASE_RESERVE })).toMatchObject({ kind: "team" });
+    });
+  });
+
   it("tags the USDT to USDC flash arb bot of 2026-12-10 by its contract and by its five senders", () => {
     const bot = "0x000000001e8ad2efc972e8c158889206ec2464b7";
     const senders = [
