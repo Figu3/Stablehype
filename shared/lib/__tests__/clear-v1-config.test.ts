@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { V1_EMITTERS, V1_POOLS, V1_RESERVES, V1_TOKENS, v1EventTag } from "../clear-v1-config";
+import { V1_BASE_RESERVE, V1_EMITTERS, V1_POOLS, V1_RESERVES, V1_TOKENS, v1EventTag, v1SwapOrigin } from "../clear-v1-config";
 
 describe("clear v1 config", () => {
   it("lists 38 unique lowercase emitters", () => {
@@ -32,6 +32,32 @@ describe("clear v1 config", () => {
     // Its next contract is matched on the executor that sends the tx.
     const next = "0x00000000000000000000000000000000000000aa";
     for (const e of executors) expect(v1EventTag(next, e, next)).toEqual({ label: "Arb bot", kind: "mev" });
+  });
+
+  it("tags the flash arb bots first seen from 13 to 17 Dec 2026 by contract and by sender, so their swaps are not Unlabeled", () => {
+    const BOT = { label: "Arb bot", kind: "mev" };
+    // [contract the tx calls, EOAs that send it]. Sample txs: 0x78a98bf0, 0xd327e37e, 0xf274c24b,
+    // 0x303f2a32, 0xaf0b3183 (swaps) and 0x9b92009c (rebalance).
+    const bots: [string, string[]][] = [
+      ["0x2bef7f3be172d8f6af434f50aea5bbdd66a6ccb5", ["0xfd3f6f730f12d4868ba690c3897b7a65b7e75705"]],
+      ["0xcb067a268cd89ed0f5757d5167118aef6a9c0c19", ["0xf62b10b2a9c717f4a1e8a327d4494cf972aaa156"]],
+      ["0x18aabd2c7af86d1d0b6c3a67245a815ca20e94c6", ["0xf62b10b2a9c717f4a1e8a327d4494cf972aaa156"]],
+      // Third contract of the operator 0xd90a0eaa, with a new executor.
+      ["0xb6ded2bf6cc9e62a36cca3e17ab2b95ba022946b", ["0x112e1223a9d731b83bd5fb9b312bce22ad2da78c"]],
+      ["0x501a4c3a6060980a5227a8bb49a31adc8305f853", ["0xaadd0433322a55c359b695fd2d0e3a59b07d666a", "0x8163936e34f43a1205acd9fd47ac49db28b86a1d"]],
+      ["0x6eda38a7805588cafe64545ec439ebe9b0f1966f", ["0xc0c0ababe80d8f2664d953cfb2c8e664b4d29b3d"]],
+    ];
+    const other = "0x00000000000000000000000000000000000000aa";
+    for (const [contract, senders] of bots) {
+      // The contract alone, whoever sends the tx.
+      expect(v1SwapOrigin({ tx_to: contract, tx_from: other, contract: V1_BASE_RESERVE })).toMatchObject({ kind: "bot" });
+      expect(v1EventTag(contract, other, contract)).toEqual(BOT);
+      // Each sender alone, so the operator's next contract is matched on tx_from.
+      for (const sender of senders) {
+        expect(v1SwapOrigin({ tx_to: other, tx_from: sender, contract: V1_BASE_RESERVE })).toMatchObject({ kind: "bot" });
+        expect(v1EventTag(other, sender, other)).toEqual(BOT);
+      }
+    }
   });
 
   it("tags the USDT to USDC flash arb bot of 2026-12-10 by its contract and by its five senders", () => {

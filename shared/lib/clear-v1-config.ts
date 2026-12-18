@@ -376,6 +376,11 @@ export const V1_KNOWN_ACTORS: Record<string, ActorTag> = {
   "0x17a29f098475ec5ea6f45a62aace90ed64523840": { label: "Arb bot", kind: "mev" },
   "0xb3989ce97e4e732313739766feb2bbc374a8758f": { label: "Arb bot", kind: "mev" },
   "0xe520c14cda99f0f76493fa776db595511eab38ae": { label: "Arb bot", kind: "mev" },
+  // Its third contract, deployed by the same EOA on 2026-12-13 and called by a fifth executor. This
+  // one also swaps: a Uniswap v4 flash of USDT sold for USDC on Clear through 0x77e4cac9…, closed on
+  // Sky's PSM and another pool (tx 0x303f2a32). 3 swaps and 3 rebalances by 2026-12-17.
+  "0xb6ded2bf6cc9e62a36cca3e17ab2b95ba022946b": { label: "Arb bot", kind: "mev" },
+  "0x112e1223a9d731b83bd5fb9b312bce22ad2da78c": { label: "Arb bot", kind: "mev" },
   // Unverified contract, live since 2026-12-10, called by five EOAs: a Uniswap v4 flash of USDT, USDT
   // to USDC on Clear's Base reserve, the USDC sold back for USDT to 0x00000003f1ec…, and the gain
   // swapped to ETH on v4 (tx 0x88b4e364). 18 swaps, about $551K, on its first day. The EOAs are
@@ -386,6 +391,30 @@ export const V1_KNOWN_ACTORS: Record<string, ActorTag> = {
   "0xda16cfd76971ddcbcb84dbb300b8e7014e159331": { label: "Arb bot", kind: "mev" },
   "0x63a43f18785acad2ca75c0e54de10ebe1289ff84": { label: "Arb bot", kind: "mev" },
   "0x4d1f886a448a6afad70c40b9a5568b1e14303e13": { label: "Arb bot", kind: "mev" },
+  // Four unverified bot operators first seen from 2026-12-13 to 2026-12-17, shown as "Unlabeled"
+  // until now (50 swaps, about $2.56M). Each tx flash-borrows on Uniswap v4 or Morpho, trades on
+  // Clear's Base reserve and closes on another venue with a 0 priority fee. Operators unknown.
+  // Contracts are matched on tx_to, the calling EOAs on tx_from, so a new contract from the same
+  // caller is caught. Deployers read on Blockscout 2026-12-18.
+  // Deployed 2026-12-12 by its only caller: USDT borrowed from Metric's USDC/USDT pool, sold for
+  // USDC on Clear, the iouUSDT sold on its Curve pool (tx 0x78a98bf0). 37 swaps, 1 rebalance.
+  "0x2bef7f3be172d8f6af434f50aea5bbdd66a6ccb5": { label: "Arb bot", kind: "mev" },
+  "0xfd3f6f730f12d4868ba690c3897b7a65b7e75705": { label: "Arb bot", kind: "mev" },
+  // Two contracts called by one EOA, which deployed 0x18aabd2c on 2026-12-14 (the creator of
+  // 0xcb067a26 could not be read): USDT to USDC on Clear, closed through Sky's PSM and USDS on
+  // Uniswap v4 (txs 0xd327e37e, 0xf274c24b). 11 swaps, 1 rebalance.
+  "0xcb067a268cd89ed0f5757d5167118aef6a9c0c19": { label: "Arb bot", kind: "mev" },
+  "0x18aabd2c7af86d1d0b6c3a67245a815ca20e94c6": { label: "Arb bot", kind: "mev" },
+  "0xf62b10b2a9c717f4a1e8a327d4494cf972aaa156": { label: "Arb bot", kind: "mev" },
+  // Deployed 2026-12-14 by EOA 0xb9931340… through the CREATE2 factory, called by two EOAs: USDT to
+  // USDC on Clear through 0x77e4cac9…, closed on Fluid (tx 0xaf0b3183). 2 swaps.
+  "0x501a4c3a6060980a5227a8bb49a31adc8305f853": { label: "Arb bot", kind: "mev" },
+  "0xaadd0433322a55c359b695fd2d0e3a59b07d666a": { label: "Arb bot", kind: "mev" },
+  "0x8163936e34f43a1205acd9fd47ac49db28b86a1d": { label: "Arb bot", kind: "mev" },
+  // Deployed 2026-12-09 by its caller 0xc0c0ababe…: a Morpho flash of USDS turned into USDC on Sky's
+  // PSM, USDT taken on Clear with rebalanceSwap and sold on Uniswap v4 (tx 0x9b92009c). No swap.
+  "0x6eda38a7805588cafe64545ec439ebe9b0f1966f": { label: "Arb bot", kind: "mev" },
+  "0xc0c0ababe80d8f2664d953cfb2c8e664b4d29b3d": { label: "Arb bot", kind: "mev" },
   // Five unverified bot operators first seen on 2026-12-11, shown as "Unlabeled" until now (about
   // $2.4M of swaps that day). Each tx flash-borrows on Morpho or Uniswap v4, sells USDT for USDC on
   // Clear's Base reserve, closes on Metric's USDC/USDT pool 0xaef2ad7a…, Uniswap v4/v3 or Sky's PSM, and
