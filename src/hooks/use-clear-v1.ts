@@ -135,12 +135,16 @@ export interface ClearV1Overview {
   /**
    * apr: LP fees against average net value, annualised, null under three days of snapshots.
    * navApr: share price growth over navDays, annualised (Base at the bLP redemption price), which is
-   * what an LP earned; otherApr is navApr less apr. The nav fields are absent from an older Worker,
+   * what an LP earned. remarkApr is the part of it that came from redemption price changes in the
+   * oracle, which mark a reserve's holdings up or down with no token moving: null while a change is
+   * unread, absent from a Worker that does not measure them. otherApr is navApr less apr and less
+   * remarkApr (less apr alone from such a Worker). The nav fields are absent from an older Worker,
    * the whole field from an older one still.
    */
   reserveLpApr7d?: {
     address: string; lpFees: number; days: number; apr: number | null;
-    navApr?: number | null; navDays?: number; navStart?: number | null; navEnd?: number | null; otherApr?: number | null;
+    navApr?: number | null; navDays?: number; navStart?: number | null; navEnd?: number | null;
+    remarkApr?: number | null; otherApr?: number | null;
   }[];
   poolVolume7d: { address: string; volume: number }[];
   entryPoints: { entry: string; swaps: number; volume: number }[];
