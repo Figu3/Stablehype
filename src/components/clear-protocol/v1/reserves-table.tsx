@@ -39,7 +39,7 @@ export function ReservesTable({ overview }: { overview: ClearV1Overview }) {
             <TableHead className="text-right">IOU debt</TableHead>
             <TableHead className="text-right">Share price</TableHead>
             <TableHead className="text-right">7D volume</TableHead>
-            <TableHead className="text-right" title="What an LP earned over the last 7 days: share price growth, annualised (Base at the bLP redemption price). Below it, the part that came from swap and flash-loan fees. The rest is deposit and withdrawal pricing and rebalances, which can be one-off.">
+            <TableHead className="text-right" title="What an LP earned over the last 7 days: share price growth, annualised (Base at the bLP redemption price). Below it, the part that came from swap and flash-loan fees. The rest is redemption price changes in the oracle, deposit and withdrawal pricing and rebalances, which can be one-off.">
               7D LP APR
             </TableHead>
             <TableHead>Status</TableHead>
