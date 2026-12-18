@@ -1,6 +1,7 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ClearV1Overview } from "@/hooks/use-clear-v1";
-import { money, STALE, usd } from "./helpers";
+import { STALE, usd } from "./helpers";
+import { aprTitle, pct } from "./lp-apr";
 
 type Reserve = NonNullable<ClearV1Overview["state"]>["reserves"][number];
 
@@ -18,17 +19,6 @@ const statusOf = (r: Reserve): keyof typeof STATUS =>
 const quiet = (v: number | null | undefined) =>
   v === 0 ? <span className="text-muted-foreground/60">-</span> : usd(v);
 
-type LpApr = NonNullable<ClearV1Overview["reserveLpApr7d"]>[number];
-
-const pct = (v: number) => `${v.toFixed(2)}%`;
-
-const aprTitle = (a: LpApr) => [
-  a.navApr != null && a.navStart != null && a.navEnd != null
-    ? `Share price ${a.navStart.toFixed(5)} to ${a.navEnd.toFixed(5)} over ${a.navDays} days: ${pct(a.navApr)} a year`
-    : "Share price APR: not enough history",
-  a.apr != null ? `Swap and flash-loan fees: ${pct(a.apr)} (${money(a.lpFees)} over ${a.days} ${a.days === 1 ? "day" : "days"})` : null,
-  a.otherApr != null ? `Deposits, withdrawals and rebalances: ${pct(a.otherApr)}` : null,
-].filter(Boolean).join("\n");
 
 export function ReservesTable({ overview }: { overview: ClearV1Overview }) {
   const reserves = overview.state?.reserves ?? [];

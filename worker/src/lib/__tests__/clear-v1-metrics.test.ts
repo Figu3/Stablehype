@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeBurnPerHour, computeFeeBypass, computeLpApr, computeNavApr, computeRevenue, computeRunway, computeTvl, computeVolume, percentile, priceOn, type MetricEvent } from "../clear-v1-metrics";
+import { computeBurnPerHour, computeFeeBypass, computeLpApr, computeNavApr, computeRemarkApr, computeRevenue, computeRunway, computeTvl, computeVolume, percentile, priceOn, type MetricEvent } from "../clear-v1-metrics";
 
 const BLP = "0xd1b4d7f6f651c13b687a22fc97b718aad3a0e41d";
 const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
@@ -175,6 +175,34 @@ describe("computeNavApr", () => {
     expect(computeNavApr([{ date: "2026-11-09", nav: 1 }, { date: "2026-11-11", nav: 1.01 }]).apr).toBeNull();
     expect(computeNavApr([]).apr).toBeNull();
     expect(computeNavApr([{ date: "2026-11-01", nav: 0 }, { date: "2026-11-11", nav: 1 }]).apr).toBeNull();
+  });
+});
+
+describe("computeRemarkApr", () => {
+  const points = [{ date: "2026-12-11" }, { date: "2026-12-14" }, { date: "2026-12-18" }];
+  it("annualises what a redemption price change inside the window did to the share price", () => {
+    // 16 Dec 2026, USDT 0.9994 to 0.9990 with Base all in USDT: -4.0009 bp, over a 7-day window.
+    const ratio = 1.01878504256112994 / 1.019192809720896833;
+    expect(computeRemarkApr([{ date: "2026-12-16", ratio }], points)).toBeCloseTo(-0.040009 * (365 / 7), 4);
+  });
+  it("compounds several changes", () => {
+    const apr = computeRemarkApr([{ date: "2026-12-12", ratio: 0.999 }, { date: "2026-12-18", ratio: 1.002 }], points);
+    expect(apr).toBeCloseTo((0.999 * 1.002 - 1) * (365 / 7) * 100, 9);
+  });
+  it("leaves out a change up to the first point's day, already in the starting price, and one after the last point", () => {
+    const outside = [{ date: "2026-12-10", ratio: 0.99 }, { date: "2026-12-11", ratio: 0.99 }, { date: "2026-12-19", ratio: 0.99 }];
+    expect(computeRemarkApr(outside, points)).toBe(0);
+  });
+  it("is zero when nothing changed", () => {
+    expect(computeRemarkApr([], points)).toBe(0);
+  });
+  it("is unknown when a change inside the window was not measured, not when one outside it was not", () => {
+    expect(computeRemarkApr([{ date: "2026-12-16", ratio: null }], points)).toBeNull();
+    expect(computeRemarkApr([{ date: "2026-12-10", ratio: null }], points)).toBe(0);
+  });
+  it("is unknown under three days of span or with no points, like the share price APR", () => {
+    expect(computeRemarkApr([], [{ date: "2026-12-16" }, { date: "2026-12-18" }])).toBeNull();
+    expect(computeRemarkApr([], [])).toBeNull();
   });
 });
 
