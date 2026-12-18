@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { basketOf, compact, poolSnapshotJson, routePairs, spotLegs, spotRoutes, UPSERT_SNAPSHOT_SQL } from "../../cron/sync-clear-v1-state";
+import { basketOf, compact, poolSnapshotJson, routePairs, sharePrice, spotLegs, spotRoutes, UPSERT_SNAPSHOT_SQL } from "../../cron/sync-clear-v1-state";
 import { V1_RESERVES } from "@shared/lib/clear-v1-config";
 
 describe("compact", () => {
@@ -10,6 +10,21 @@ describe("compact", () => {
     const out = JSON.parse(compact({ nativeValue: null, supply: 5, params: { a: null, b: 2 } }));
     expect(out).toEqual({ supply: 5, params: { b: 2 } });
     expect("nativeValue" in out).toBe(false);
+  });
+});
+
+describe("sharePrice", () => {
+  const E18 = 10n ** 18n;
+  it("prices Base at the redemption value of one share, whatever its reserve value per share", () => {
+    expect(sharePrice("base", { redemptionValue: 1018785042561129940n, reserveValue: 216n * E18, supply: 212n * E18 })).toBeCloseTo(1.01878504, 8);
+  });
+  it("prices a Meta at its reserve value per share", () => {
+    expect(sharePrice("meta", { redemptionValue: null, reserveValue: 2_004n * E18, supply: 2_000n * E18 })).toBeCloseTo(1.002, 12);
+  });
+  it("is unknown when a read failed or the reserve has no shares", () => {
+    expect(sharePrice("base", { redemptionValue: null, reserveValue: E18, supply: E18 })).toBeNull();
+    expect(sharePrice("meta", { redemptionValue: null, reserveValue: null, supply: E18 })).toBeNull();
+    expect(sharePrice("meta", { redemptionValue: null, reserveValue: E18, supply: 0n })).toBeNull();
   });
 });
 

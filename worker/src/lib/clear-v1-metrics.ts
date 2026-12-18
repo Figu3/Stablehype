@@ -166,6 +166,10 @@ export function computeLpApr(lpFees: number, dailyNet: number[]): number | null 
 
 const DAY_MS = 86_400_000;
 
+/** Days between the first and last point of a run of daily points in date order. */
+const spanDays = (points: { date: string }[]): number =>
+  points.length ? Math.round((Date.parse(points[points.length - 1].date) - Date.parse(points[0].date)) / DAY_MS) : 0;
+
 /**
  * Share price growth between the first and last point, as a simple annual rate in percent:
  * everything an LP earned (fees, deposit and withdrawal pricing, rebalances), net of losses.
@@ -174,11 +178,29 @@ const DAY_MS = 86_400_000;
 export function computeNavApr(points: { date: string; nav: number }[]) {
   const first = points[0];
   const last = points[points.length - 1];
-  const days = first && last ? Math.round((Date.parse(last.date) - Date.parse(first.date)) / DAY_MS) : 0;
+  const days = spanDays(points);
   const apr = first && last && days >= MIN_APR_DAYS && first.nav > 0
     ? (last.nav / first.nav - 1) * (YEAR_DAYS / days) * 100
     : null;
   return { navStart: first?.nav ?? null, navEnd: last?.nav ?? null, days, apr };
+}
+
+/**
+ * What redemption price changes did to the share price over the span of `points`, the points
+ * computeNavApr was given, as a simple annual rate in percent. `ratio` is the share price after a
+ * change over the one before it. A change marks holdings up or down in one block with no token
+ * moving: no fee and no trade, so it is its own part of the share price APR. One on the first
+ * point's day is already in that day's closing price. Null when a change inside the span has no
+ * measure yet, or under three days of span.
+ */
+export function computeRemarkApr(remarks: { date: string; ratio: number | null }[], points: { date: string }[]): number | null {
+  const days = spanDays(points);
+  if (days < MIN_APR_DAYS) return null;
+  const first = points[0].date;
+  const last = points[points.length - 1].date;
+  const inside = remarks.filter((r) => r.date > first && r.date <= last);
+  if (inside.some((r) => r.ratio === null)) return null;
+  return (inside.reduce((a, r) => a * (r.ratio as number), 1) - 1) * (YEAR_DAYS / days) * 100;
 }
 
 export function percentile(values: number[], p: number): number | null {

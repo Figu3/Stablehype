@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { handleClearV1Activity, handleClearV1Gas, handleClearV1Overview } from "../clear-v1";
 import { STATE_CACHE_KEY } from "../../cron/sync-clear-v1-state";
+import { REMARKS_CACHE_KEY } from "../../lib/clear-v1-remarks";
 import { V1_BASE_RESERVE, V1_GAS_WATCHLIST, V1_KYBER_EXECUTOR } from "@shared/lib/clear-v1-config";
 
 const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
@@ -379,6 +380,52 @@ describe("clear-v1 overview", () => {
     expect(base.otherApr).toBeCloseTo(base.navApr! - base.apr!, 9);
     const meta = body.reserveLpApr7d.find((r) => r.address === META)!;
     expect(meta.navApr).toBeCloseTo(0.2 * (365 / 7), 9);
+  });
+
+  describe("redemption price changes in the share price APR", () => {
+    const META = "0x4ff500233d1898ae2ac5ad61296780ba35dcaed4";
+    type Row = { address: string; apr: number | null; navApr: number | null; remarkApr: number | null; otherApr: number | null };
+    // Base: 1.0000 to 0.9997 over 7 days. Meta: flat at 1.
+    const prices = [{ date: day(7), p: 1 }, { date: day(3), p: 1.0001 }, { date: day(0), p: 0.9997 }];
+    const snap = (d: number, contract: string) =>
+      ({ date: day(d), contract, gross_par: 1_000, net_par: 1_000, iou_debt_par: 0, state_json: JSON.stringify({ supply: 1_000 }) });
+    const snapshots = [7, 5, 3, 0].flatMap((d) => [snap(d, V1_BASE_RESERVE), snap(d, META)]);
+    const overview = async (remarks: unknown) => {
+      const { db } = fakeDb((sql, binds) => {
+        if (sql.includes("FROM cache")) return binds[0] === REMARKS_CACHE_KEY ? { value: JSON.stringify(remarks), updated_at: 0 } : null;
+        if (sql.includes("blp_redemption_price IS NOT NULL")) return prices;
+        if (sql.includes("net_par")) return snapshots;
+        return [];
+      });
+      const body = await (await handleClearV1Overview(db)).json() as { reserveLpApr7d: Row[] };
+      return (address: string) => body.reserveLpApr7d.find((r) => r.address === address)!;
+    };
+
+    it("gives each reserve what the changes inside its window did, and takes it out of the rest", async () => {
+      const of = await overview([
+        // On the window's first day: already in the starting share price, so left out.
+        { block: 90, date: day(7), prices: { [V1_BASE_RESERVE]: [1, 0.99], [META]: [1, 0.99] } },
+        // A 4 bp cut on Base, of which the Meta takes 2.8 bp through the Base LP it holds.
+        { block: 100, date: day(2), prices: { [V1_BASE_RESERVE]: [1.0001, 0.9997], [META]: [1, 0.99972] } },
+      ]);
+      const base = of(V1_BASE_RESERVE);
+      expect(base.remarkApr).toBeCloseTo((0.9997 / 1.0001 - 1) * (365 / 7) * 100, 9);
+      expect(base.otherApr).toBeCloseTo(base.navApr! - base.apr! - base.remarkApr!, 9);
+      expect(of(META).remarkApr).toBeCloseTo(-0.028 * (365 / 7), 9);
+    });
+
+    it("reports zero when no price changed, so the rest is unchanged", async () => {
+      const base = (await overview([]))(V1_BASE_RESERVE);
+      expect(base.remarkApr).toBe(0);
+      expect(base.otherApr).toBeCloseTo(base.navApr! - base.apr!, 9);
+    });
+
+    it("gives no split while a change inside the window is still unread", async () => {
+      const base = (await overview([{ block: 100, date: day(2), prices: null }]))(V1_BASE_RESERVE);
+      expect(base.navApr).not.toBeNull();
+      expect(base.remarkApr).toBeNull();
+      expect(base.otherApr).toBeNull();
+    });
   });
 
   it("returns null TVL with partial true when there is no state, instead of throwing", async () => {

@@ -1,7 +1,8 @@
 import { getCache, getLastBlock } from "../lib/db";
-import { computeBurnPerHour, computeFeeBypass, computeLpApr, computeNavApr, computeRevenue, computeRunway, computeTvl, computeVolume, feeBypassKeys, isFeeBypassLeg, isOutsideRebalance, percentile, type BlpPrices, type MetricEvent } from "../lib/clear-v1-metrics";
+import { computeBurnPerHour, computeFeeBypass, computeLpApr, computeNavApr, computeRemarkApr, computeRevenue, computeRunway, computeTvl, computeVolume, feeBypassKeys, isFeeBypassLeg, isOutsideRebalance, percentile, type BlpPrices, type MetricEvent } from "../lib/clear-v1-metrics";
 import { STATE_CACHE_KEY, type V1State } from "../cron/sync-clear-v1-state";
 import { loadRegistry } from "../lib/clear-v1-registry";
+import { loadRemarks, remarkRatios } from "../lib/clear-v1-remarks";
 import { loadMm, mmWindow } from "../lib/seve-mm";
 import { SEVE_SAFES, V1_GAS_WATCHLIST, V1_KYBER_EXECUTOR, V1_ORIGIN_CATEGORIES, v1SwapOrigin } from "@shared/lib/clear-v1-config";
 
@@ -45,6 +46,7 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
     const cached = await getCache(db, STATE_CACHE_KEY);
     const state = cached ? (JSON.parse(cached.value) as V1State) : null;
     const { discovered, registry: reg } = await loadRegistry(db);
+    const remarks = await loadRemarks(db);
 
     const [priceRows, eventRows, tvlRows, kyberRows, mmInputs] = await Promise.all([
       db.prepare("SELECT date, blp_redemption_price p FROM clear_v1_snapshots WHERE blp_redemption_price IS NOT NULL")
@@ -177,7 +179,7 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
       // Share price growth from the close of the day before the window to the latest snapshot, so
       // it spans the same days as the fees. Base at the bLP redemption price (what an LP exits at),
       // a Meta at its reserve value per share. It holds what fees leave out: deposit and
-      // withdrawal pricing, rebalances, and the Base LP a Meta holds.
+      // withdrawal pricing, rebalances, redemption price changes, and the Base LP a Meta holds.
       const navPoints = tvlRows.results
         .filter((s) => s.contract === r.address && s.date >= sinceDate(APR_DAYS + 1))
         .map((s) => {
@@ -187,10 +189,15 @@ export async function handleClearV1Overview(db: D1Database): Promise<Response> {
         })
         .filter((p): p is { date: string; nav: number } => p.nav !== null);
       const nav = computeNavApr(navPoints);
+      // What redemption price changes did to the share price over the same span: a re-mark of the
+      // holdings, not a fee nor a trade (lib/clear-v1-remarks.ts). The rest is deposit and
+      // withdrawal pricing and rebalances; it is unknown while a change is still unread.
+      const remarkApr = computeRemarkApr(remarkRatios(remarks, r.address), navPoints);
       return {
         address: r.address, lpFees, days: snaps.length, apr,
         navApr: nav.apr, navDays: nav.days, navStart: nav.navStart, navEnd: nav.navEnd,
-        otherApr: nav.apr !== null && apr !== null ? nav.apr - apr : null,
+        remarkApr,
+        otherApr: nav.apr !== null && apr !== null && remarkApr !== null ? nav.apr - apr - remarkApr : null,
       };
     });
     const poolVolume7d = reg.pools.map((p) => ({

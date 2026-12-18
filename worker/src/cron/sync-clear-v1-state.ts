@@ -3,6 +3,7 @@ import { setCache } from "../lib/db";
 import { rpcEthCall } from "../lib/rpc";
 import { loadRegistry } from "../lib/clear-v1-registry";
 import { quoteRoutes, type SpotQuote } from "../lib/clear-v1-quotes";
+import { syncRemarks } from "../lib/clear-v1-remarks";
 import { SEVE_SAFES, V1_BASE_RESERVE, V1_GAS_WATCHLIST, V1_ORACLE, type V1Reserve, type V1Token } from "@shared/lib/clear-v1-config";
 
 /**
@@ -51,7 +52,7 @@ interface Call {
   args?: readonly unknown[];
 }
 
-async function multicall(rpcUrl: string, calls: Call[]): Promise<(unknown | null)[]> {
+async function multicall(rpcUrl: string, calls: Call[], block?: number): Promise<(unknown | null)[]> {
   const data = encodeFunctionData({
     abi: ABI,
     functionName: "aggregate3",
@@ -61,7 +62,7 @@ async function multicall(rpcUrl: string, calls: Call[]): Promise<(unknown | null
       callData: encodeFunctionData({ abi: ABI, functionName: c.fn, args: c.args ?? [] } as never),
     }))],
   });
-  const raw = await rpcEthCall(rpcUrl, MULTICALL3, data);
+  const raw = await rpcEthCall(rpcUrl, MULTICALL3, data, block);
   const results = decodeFunctionResult({ abi: ABI, functionName: "aggregate3", data: raw as Hex }) as readonly {
     success: boolean;
     returnData: Hex;
@@ -77,6 +78,29 @@ const par = (v: unknown): number | null => (typeof v === "bigint" ? Number(forma
 const num = (v: unknown): number | null => (typeof v === "bigint" ? Number(v) : null);
 const units = (v: unknown, token: V1Token | undefined): number | null =>
   typeof v === "bigint" && token ? Number(formatUnits(v, token.decimals)) : null;
+
+/**
+ * A reserve's share price as the overview's share price APR reads it: Base at the redemption value
+ * of one share, a Meta at its reserve value per share. null when a read failed or no share exists.
+ */
+export const sharePrice = (
+  kind: V1Reserve["kind"], v: { redemptionValue: unknown; reserveValue: unknown; supply: unknown },
+): number | null => {
+  if (kind === "base") return par(v.redemptionValue);
+  const value = par(v.reserveValue);
+  const supply = par(v.supply);
+  return value !== null && supply ? value / supply : null;
+};
+
+/** Every reserve's share price at the end of a past block, in one archive Multicall3 read. */
+async function sharePricesAt(rpcUrl: string, reserves: V1Reserve[], block: number): Promise<Record<string, number | null>> {
+  const fns = ["convertToRedemptionValue", "totalReserveValue", "totalSupply"] as const;
+  const out = await multicall(rpcUrl, reserves.flatMap((r) => fns.map((fn): Call =>
+    ({ target: r.address, fn, args: fn === "convertToRedemptionValue" ? [ONE] : undefined }))), block);
+  return Object.fromEntries(reserves.map((r, i) => [r.address, sharePrice(r.kind, {
+    redemptionValue: out[i * fns.length], reserveValue: out[i * fns.length + 1], supply: out[i * fns.length + 2],
+  })]));
+}
 
 // Drops null fields so json_patch keeps the last good value instead of deleting it.
 export const compact = (v: unknown) => JSON.stringify(v, (_k, x) => (x === null ? undefined : x));
@@ -363,4 +387,8 @@ export async function syncClearV1State(db: D1Database, rpcUrl: string | null): P
   ];
   const upsert = db.prepare(UPSERT_SNAPSHOT_SQL);
   await db.batch(contracts.map((c) => upsert.bind(date, c.contract, c.gross, c.net, c.debt, c.blp, c.json)));
+
+  // After the snapshot: a redemption price change is split out of the share price APR only once
+  // the snapshot shows the share price it left.
+  await syncRemarks(db, (block) => sharePricesAt(rpcUrl, reg.reserves, block));
 }
