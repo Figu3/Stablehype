@@ -16,6 +16,13 @@ export type TokenMap = Record<string, V1Token>;
 export const tokenLabel = (address: string | null, tokens: TokenMap = V1_TOKENS) =>
   address === null ? "-" : (tokens[address.toLowerCase()]?.symbol ?? V1_TOKENS[address.toLowerCase()]?.symbol ?? shortAddr(address));
 
+/**
+ * The tag the Terminal's By column shows. An aggregator's name repeats the Origin column of a swap,
+ * so it is left out there; a row with no origin (a rebalance) keeps it.
+ */
+export const byTag = <T extends { kind: ActorKind }>(tag: T | null | undefined, hasOrigin: boolean): T | null =>
+  !tag || (tag.kind === "aggregator" && hasOrigin) ? null : tag;
+
 /** Badge colours for a known actor's tag. Static strings: Tailwind cannot see built ones. */
 export const ACTOR_TAG_CLASS: Record<ActorKind, string> = {
   mev: "bg-red-500/15 text-red-400",
