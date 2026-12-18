@@ -211,7 +211,17 @@ export const V1_KNOWN_ROUTERS: Record<string, string> = {
   "0x3727c31d4d4c5270290ffb20c4c358c84c0792c9": "DeFi Saver", // StrategyExecutor, flash loans through FLAction
   "0x324c5dc1fc42c7a4d43d92df1eba58a54d13bf2d": "Fluid", // Fluid Vault, flash loans through InstaFluidFlashAggregator
   "0x781388759eacb9892f60d77d9a99c9be2f7f4ada": "Safe relay", // SafeRelayExecutor: a relayed Safe tx (0xddb5fa07)
+  // Front ends seen in front of LI.FI or Kyber in Dec 2026, read on Blockscout 2026-12-18.
+  // A verified Diamond on LI.FI's code that hands the tokens to LiFiDiamond (tx 0xc830910d, $684K
+  // of USDC). Its operator is not confirmed, so it carries the name of where the tx goes.
+  "0xb300000b72deaeb607a12d5f54773d1c19c7028d": "LI.FI",
+  // Verified contract named UTB (swapAndExecute), called by a Tangem wallet and going on through
+  // Rango (tx 0x5c108075). The name is the contract's own: its operator is not confirmed.
+  "0x1b6257cae4192e62b629efca21771be3d759183d": "UTB",
 };
+
+/** Entries of V1_KNOWN_ROUTERS that carry someone's tx and do not route a trade. */
+const V1_RELAY_LABELS = new Set(["ERC-4337", "Safe relay"]);
 
 /**
  * integration: an aggregator Clear is integrated with. bot: an arb bot's own contract or a
@@ -510,6 +520,16 @@ export const V1_KNOWN_ACTORS: Record<string, ActorTag> = {
   "0xf1c1387cac4ba8c93e239feef94799c3eadf319b": { label: "Flash arb bot", kind: "mev" },
   "0xf9f7f216050f2b84044d80ceed84684da6e281bf": { label: "Flash arb bot", kind: "mev" },
   "0xfcf712e8d31bb0d35927d21388623d27d0667459": { label: "Flash arb bot", kind: "mev" },
+  // Unverified delegated account (EIP-7702) called by EOA 0x83153f62…: a Morpho flash of USDT, turned
+  // into PYUSD through Kyber and Clear's router, closed on Uniswap v4 and Sky's PSM (tx 0x732a2d22,
+  // 2026-12-10). Its sender is another address, so the self-call rule does not catch it.
+  "0xeeffee156b62fe9fb22c11b05925a7bc460a75f9": { label: "Arb bot", kind: "mev" },
+  "0x83153f62667b508fac7f46648da7b5ce2b78ca8a": { label: "Arb bot", kind: "mev" },
+  // Named routers and apps, matched on tx_to once no actor or sender is known, so a deposit,
+  // withdrawal or rebalance that enters through one names it. Integrations come after: they win.
+  ...Object.fromEntries(Object.entries(V1_KNOWN_ROUTERS).map(([a, label]) => [
+    a, { label, kind: V1_RELAY_LABELS.has(label) ? ("relayer" as const) : ("aggregator" as const) },
+  ])),
   // Integrated aggregators, matched on tx_to: the swapper is the user's EOA, the actor is the Clear router.
   ...Object.fromEntries(Object.entries(V1_INTEGRATIONS).map(([a, label]) => [a, { label, kind: "aggregator" as const }])),
   // Pimlico bundler EOA (identified by Figue, 2026-11-17): it pays the gas of an ERC-4337 user
@@ -518,6 +538,10 @@ export const V1_KNOWN_ACTORS: Record<string, ActorTag> = {
   "0x16d9ba632757914c3a1ba9291f23fa075f24c3bc": { label: "Sève", kind: "team" },
   "0x7552b3764b5e34a4d15565836885daa50c35ab85": { label: "Sève", kind: "team" },
   "0x009d13e9bec94bf16791098ce4e5c168d27a9f07": { label: "Team", kind: "team" },
+  // Test wallet: its gas came from the Mithras Labs wallet 0x4e4bb679… on 2026-11-27, and on 30 Nov
+  // and 1 Dec it tried each Clear function in turn with $5 to $33 (deposit, withdraw, redeemIOU,
+  // the batch router). Tagged from that pattern, not confirmed by Figue.
+  "0xff6f24873e14239c65354534326558b35fe0d8f3": { label: "Team", kind: "team" },
   // V1 deployer EOA: deployed and configured V1 from 2026-10-26, then revoked its own admin role.
   "0x66482da957945361d0d17d629fbfd83f9843e1a4": { label: "Deployer", kind: "team" },
   "0xea785b9eb31b08bb6cb13ef558eaba2b0014d37a": { label: "Guardian", kind: "keeper" },
