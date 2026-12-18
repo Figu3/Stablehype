@@ -5,7 +5,7 @@ import { SEVE_SAFES, V1_BASE_RESERVE } from "@shared/lib/clear-v1-config";
 const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
 const USDT = "0xdac17f958d2ee523a2206206994597c13d831ec7";
 
-function fakeDb(events: object[], syncedAt: number | null) {
+function fakeDb(events: { timestamp: number }[], syncedAt: number | null) {
   return {
     prepare(sql: string) {
       let binds: unknown[] = [];
@@ -14,7 +14,7 @@ function fakeDb(events: object[], syncedAt: number | null) {
         async all() {
           if (sql.includes("clear_v1_snapshots")) return { results: [] };
           const [from, to] = binds as number[];
-          return { results: events.filter((e: any) => e.timestamp >= from && e.timestamp < to) };
+          return { results: events.filter((e) => e.timestamp >= from && e.timestamp < to) };
         },
         async first() { return sql.includes("cron_health") ? { last_success: syncedAt } : null; },
       };
