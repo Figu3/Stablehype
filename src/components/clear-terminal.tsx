@@ -10,7 +10,7 @@ import {
   type ClearTransaction,
   type TxTypeFilter,
 } from "@/hooks/use-clear-transactions";
-import { ACTOR_TAG_CLASS, ORIGIN_CLASS, shortAddr } from "@/components/clear-protocol/v1/helpers";
+import { ACTOR_TAG_CLASS, ORIGIN_CLASS, byTag, shortAddr } from "@/components/clear-protocol/v1/helpers";
 
 // Always offered. Tokens of a discovered reserve are added from the rows themselves.
 const TOKEN_OPTIONS = [
@@ -113,10 +113,10 @@ function OriginCell({ tx }: { tx: ClearTransaction }) {
   );
 }
 
-/** The known address behind a row. An aggregator tag is left out: it repeats the Origin column. */
+/** The known address behind a row. An aggregator tag is left out of a swap: it repeats the Origin column. */
 function ByCell({ tx }: { tx: ClearTransaction }) {
-  const tag = tx.tag;
-  if (!tag || tag.kind === "aggregator") {
+  const tag = byTag(tx.tag, Boolean(tx.origin));
+  if (!tag) {
     return (
       <span className={`hidden sm:block shrink-0 w-36 ${EMPTY_CELL}`} title="No known address behind this transaction">
         -
