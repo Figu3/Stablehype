@@ -52,6 +52,16 @@ interface Call {
   args?: readonly unknown[];
 }
 
+/**
+ * One call's answer inside a Multicall3 read, null when there is none. A call to an address with
+ * no code succeeds and returns nothing, which decoding would throw on: that is a reserve read at
+ * a block before it was deployed.
+ */
+export const callResult = (fn: Fn, r: { success: boolean; returnData: Hex }): unknown | null =>
+  r.success && r.returnData !== "0x"
+    ? decodeFunctionResult({ abi: ABI, functionName: fn, data: r.returnData } as never)
+    : null;
+
 async function multicall(rpcUrl: string, calls: Call[], block?: number): Promise<(unknown | null)[]> {
   const data = encodeFunctionData({
     abi: ABI,
@@ -67,11 +77,7 @@ async function multicall(rpcUrl: string, calls: Call[], block?: number): Promise
     success: boolean;
     returnData: Hex;
   }[];
-  return results.map((r, i) =>
-    r.success
-      ? decodeFunctionResult({ abi: ABI, functionName: calls[i].fn, data: r.returnData } as never)
-      : null
-  );
+  return results.map((r, i) => callResult(calls[i].fn, r));
 }
 
 const par = (v: unknown): number | null => (typeof v === "bigint" ? Number(formatUnits(v, 18)) : null);
