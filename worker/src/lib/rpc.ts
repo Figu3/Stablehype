@@ -31,22 +31,46 @@ export class RpcError extends Error {
   }
 }
 
+/**
+ * How long each try of a call may take. RouteMesh sometimes holds a call for about 15.2 s and then
+ * answers it correctly: 72 of 558 calls timed from outside on 2026-12-19, in bursts, the rest in
+ * about 0.2 s. A single 15 s limit cut those calls just short, which failed the cron that made
+ * them. The first try now gives up early, since a fresh call is usually answered at once, and the
+ * second outlasts the stall. Every call here is a read, so trying twice is safe.
+ */
+export const RPC_TIMEOUTS_MS = [8_000, 20_000];
+
+const timedOut = (err: unknown) => err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+
 async function rpcCall<T>(
   rpcUrl: string,
   method: string,
   params: unknown[],
-  timeoutMs = 15_000
+  timeoutsMs: readonly number[] = RPC_TIMEOUTS_MS
 ): Promise<T> {
-  const resp = await fetch(rpcUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!resp.ok) {
-    throw new RpcError(`HTTP ${resp.status} from RPC on ${method}`);
+  type Reply = { result?: T; error?: { code: number; message: string } };
+  const attempt = async (timeoutMs: number): Promise<Reply> => {
+    const resp = await fetch(rpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!resp.ok) {
+      throw new RpcError(`HTTP ${resp.status} from RPC on ${method}`);
+    }
+    return (await resp.json()) as Reply;
+  };
+  let json: Reply | undefined;
+  for (let i = 0; json === undefined; i++) {
+    try {
+      json = await attempt(timeoutsMs[i]);
+    } catch (err) {
+      // Only a timeout is worth another try: any other failure is the provider's answer.
+      if (!timedOut(err) || i === timeoutsMs.length - 1) throw err;
+      console.warn(`[rpc] ${method} timed out after ${timeoutsMs[i]} ms, trying again`);
+    }
   }
-  const json = (await resp.json()) as { result?: T; error?: { code: number; message: string } };
   if (json.error) {
     throw new RpcError(`${method}: ${json.error.message}`, json.error.code);
   }
@@ -328,7 +352,7 @@ const isAccountMap = (v: unknown): v is RpcBalanceDiff["pre"] => typeof v === "o
 export async function rpcTraceBalanceDiff(rpcUrl: string, hash: string): Promise<RpcBalanceDiff> {
   const r = await rpcCall<Partial<RpcBalanceDiff> | null>(rpcUrl, "debug_traceTransaction", [
     hash, { tracer: "prestateTracer", tracerConfig: { diffMode: true, disableCode: true, disableStorage: true } },
-  ], 30_000);
+  ], [30_000]); // a trace is slow by nature: one long try, as before
   if (!r || !isAccountMap(r.pre) || !isAccountMap(r.post)) {
     throw new RpcError(`debug_traceTransaction: no balance diff for ${hash}`);
   }
