@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { basketOf, compact, poolSnapshotJson, routePairs, sharePrice, spotLegs, spotRoutes, UPSERT_SNAPSHOT_SQL } from "../../cron/sync-clear-v1-state";
+import { basketOf, callResult, compact, poolSnapshotJson, routePairs, sharePrice, spotLegs, spotRoutes, UPSERT_SNAPSHOT_SQL } from "../../cron/sync-clear-v1-state";
 import { V1_RESERVES } from "@shared/lib/clear-v1-config";
 
 describe("compact", () => {
@@ -10,6 +10,22 @@ describe("compact", () => {
     const out = JSON.parse(compact({ nativeValue: null, supply: 5, params: { a: null, b: 2 } }));
     expect(out).toEqual({ supply: 5, params: { b: 2 } });
     expect("nativeValue" in out).toBe(false);
+  });
+});
+
+describe("callResult", () => {
+  const uint = (n: bigint) => `0x${n.toString(16).padStart(64, "0")}` as const;
+
+  it("decodes what a call returned", () => {
+    expect(callResult("totalSupply", { success: true, returnData: uint(5n) })).toBe(5n);
+  });
+  it("is null for a call that reverted", () => {
+    expect(callResult("totalSupply", { success: false, returnData: "0x" })).toBeNull();
+  });
+  // A call to an address with no code yet succeeds and returns nothing: a reserve read at a block
+  // before it was deployed (the price change of 2026-11-11, block 26392421, was never measured).
+  it("is null, not an error, for a call that succeeded with no data", () => {
+    expect(callResult("totalSupply", { success: true, returnData: "0x" })).toBeNull();
   });
 });
 
