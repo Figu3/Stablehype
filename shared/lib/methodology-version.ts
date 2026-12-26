@@ -85,7 +85,3 @@ export function createMethodologyVersion(config: MethodologyVersionConfig): Meth
 
   return { currentVersion, versionLabel, changelogPath, changelog: sortedChangelog, getVersionAt };
 }
-
-export function toMethodologyVersionLabel(version: string): string {
-  return `v${version}`;
-}
