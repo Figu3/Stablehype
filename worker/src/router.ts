@@ -12,7 +12,6 @@ import { handleClearTransactions } from "./api/clear-transactions";
 import { handleClearV1Activity, handleClearV1Gas, handleClearV1Overview } from "./api/clear-v1";
 import { handleClearV1Window } from "./api/clear-v1-window";
 import { handleClearV1Arb } from "./api/clear-v1-arb";
-import { handleAdminQuery } from "./api/admin-query";
 import { handleFlows } from "./api/flows";
 import { handleMarketIndex } from "./api/market-index";
 
@@ -23,7 +22,6 @@ interface RouteContext {
   db: D1Database;
   execCtx: ExecutionContext;
   request?: Request;
-  readKey?: string;
   rpcUrl?: string;
 }
 
@@ -47,8 +45,6 @@ const routes: Record<string, RouteHandler> = {
   "/api/clear-v1-arb": (c) => handleClearV1Arb(c.db),
   "/api/flows": (c) => handleFlows(c.db),
   "/api/market-index": (c) => handleMarketIndex(c.db),
-  // Read-only SQL endpoint (separate X-Read-Key secret)
-  "/api/read/query": (c) => handleAdminQuery(c.db, c.request, c.readKey),
 };
 
 export function route(
@@ -56,12 +52,11 @@ export function route(
   db: D1Database,
   ctx: ExecutionContext,
   request?: Request,
-  readKey?: string,
   rpcUrl?: string,
 ): Promise<Response> | null {
   const path = url.pathname;
   const routeCtx: RouteContext = {
-    url, db, execCtx: ctx, request, readKey, rpcUrl,
+    url, db, execCtx: ctx, request, rpcUrl,
   };
 
   // Static routes — O(1) lookup

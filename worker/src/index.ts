@@ -16,7 +16,6 @@ import { createLogger } from "./lib/logger";
 interface Env {
   DB: D1Database;
   CORS_ORIGIN: string;
-  READ_KEY?: string;
   GRAPH_API_KEY?: string;
   ROUTEMESH_RPC_URL?: string;
 }
@@ -25,7 +24,7 @@ function corsHeaders(origin: string): Record<string, string> {
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Read-Key",
+    "Access-Control-Allow-Headers": "Content-Type",
     "Access-Control-Max-Age": "86400",
   };
 }
@@ -80,7 +79,7 @@ export default {
     }
 
     const response = await route(
-      url, env.DB, ctx, request, env.READ_KEY, env.ROUTEMESH_RPC_URL,
+      url, env.DB, ctx, request, env.ROUTEMESH_RPC_URL,
     );
 
     if (!response) {
