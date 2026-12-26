@@ -24,3 +24,6 @@ jobs:
       # Type-check worker
       - run: cd worker && npm ci
       - run: cd worker && npx tsc --noEmit
+
+      # Unit tests, after the Worker install: the root vitest config also runs shared/ and worker/src
+      - run: npm test

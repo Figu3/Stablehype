@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   MEV_ADDRESSES, MEV_CTE, MEV_JSON, NATIVE_ETH, aggregateArb, botTxWhere, botAddresses, dollarTokens, isBotTx, nativeFlow, netFlows, priceFlows, rebalancerMargin, type ArbSwap,
 } from "../clear-v1-arb";
-import { V1_STATIC } from "@shared/lib/clear-v1-config";
+import { V1_KNOWN_ACTORS, V1_STATIC } from "@shared/lib/clear-v1-config";
 
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
@@ -10,7 +10,9 @@ const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
 const USDT = "0xdac17f958d2ee523a2206206994597c13d831ec7";
 const IOU_USDT = "0x20beb4673f12f6ac7f9c2927141b80937cca4048";
 const BLP = "0xd1b4d7f6f651c13b687a22fc97b718aad3a0e41d";
-const BOT = "0xf1c1387cac4ba8c93e239feef94799c3eadf319b";
+// An untagged burner that calls itself. Made up: a real one goes stale the day it is tagged in
+// V1_KNOWN_ACTORS, as 0xf1c1387c… did (2026-12-12).
+const BOT = "0x0000000000000000000000000000000000b07e0a";
 const POOL = "0xe0554a476a092703abdb3ef35c80e0d76d32939f";
 const C0FFEE_EOA = "0xc0ffeebabe5d496b2dde509f9fa189c25cf29671";
 const C0FFEE_CONTRACT = "0xe08d97e151473a848c3d9ca3f323cb720472d015";
@@ -110,6 +112,11 @@ describe("priceFlows", () => {
 });
 
 describe("bot identity", () => {
+  it("runs on fixtures tagged as the tests below take them to be", () => {
+    for (const a of [BOT, NEW_BOT_CONTRACT]) expect(V1_KNOWN_ACTORS[a]).toBeUndefined();
+    for (const a of [TAGGED_BOT_EOA, C0FFEE_EOA, C0FFEE_CONTRACT]) expect(V1_KNOWN_ACTORS[a]?.kind).toBe("mev");
+    expect(V1_KNOWN_ACTORS[KYBER_ROUTER]?.kind).toBe("aggregator");
+  });
   it("counts the known contract of a known bot, not a router", () => {
     expect(botAddresses({ actor: C0FFEE_CONTRACT, tx_from: C0FFEE_EOA, tx_to: C0FFEE_CONTRACT })).toEqual([C0FFEE_EOA, C0FFEE_CONTRACT]);
     expect(botAddresses({ actor: "0x0c431a85fdfedccf63692d47f34cce4db17566aa", tx_from: BOT, tx_to: BOT })).toEqual([BOT]);
