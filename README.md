@@ -12,7 +12,6 @@ Public-facing analytics dashboard tracking 400+ stablecoins (full DefiLlama univ
 - **Multi-peg support** — USD, EUR, GBP, CHF, BRL, RUB, gold-pegged, and CPI-linked stablecoins with cross-currency FX-adjusted totals
 - **Peg Tracker** — continuous peg monitoring with a composite Peg Score (0–100) for every tracked stablecoin, depeg event detection with direction tracking, deviation heatmaps, and a historical timeline going back 4 years
 - **Freeze & Blacklist Tracker** — real-time on-chain tracking of USDC, USDT, EURC, PAXG, and XAUT freeze/blacklist events across Ethereum, Arbitrum, Base, Optimism, Polygon, Avalanche, BSC, and Tron with BigInt-precision amounts
-- **Stablecoin Cemetery** — 62 dead stablecoins documented with cause of death, peak market cap, and obituaries
 - **Detail pages** — price chart, supply history, and chain distribution for each stablecoin
 - **Backing type breakdown** — RWA-backed, crypto-backed, and algorithmic
 - **Yield-bearing & NAV token filters** — identify tokens that accrue yield natively
@@ -31,7 +30,7 @@ Public-facing analytics dashboard tracking 400+ stablecoins (full DefiLlama univ
 - **Charts:** TanStack Query, Recharts, TradingView Lightweight Charts
 - **API:** Cloudflare Worker (cron-based data fetching + REST endpoints)
 - **Database:** Cloudflare D1 (SQLite — caches stablecoin data, logos, blacklist events, depeg events)
-- **Hosting:** Cloudflare Pages
+- **Hosting:** Vercel (frontend), Cloudflare Workers (API)
 
 ## Data Sources
 

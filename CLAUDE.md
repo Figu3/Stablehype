@@ -77,7 +77,7 @@ NEXT_PUBLIC_API_BASE=http://localhost:8787 npm run dev
 ## Deployment
 
 - **Frontend**: both Vercel projects auto-deploy on push to `main` (connected to GitHub repo). The control-center project has `NEXT_PUBLIC_SITE_MODE=control`; the investor project has no flag
-- **Worker**: `cd worker && npx wrangler deploy` (manual, or via GitHub Actions)
+- **Worker**: `cd worker && npx wrangler deploy` (manual; no workflow deploys it)
 - **D1 migrations**: `cd worker && npx wrangler d1 migrations apply stablecoin-db --remote`
 
 ## Data Sources
@@ -92,7 +92,7 @@ NEXT_PUBLIC_API_BASE=http://localhost:8787 npm run dev
 - **DeFiLlama Yields** (`yields.llama.fi`) — DEX pool TVL, volume, composition for liquidity scoring
 - **Curve Finance API** (`api.curve.finance`) — A-factor, balances for quality-adjusted TVL
 
-All external API calls go through the Cloudflare Worker. The frontend never calls external APIs directly. Logos are stored as `data/logos.json`, not fetched at runtime.
+All external API calls go through the Cloudflare Worker. The frontend never calls external APIs directly.
 
 ## API Endpoints
 
@@ -124,10 +124,8 @@ All external API calls go through the Cloudflare Worker. The frontend never call
 
 ## Key Patterns
 
-- **Circulating supply**: Use shared helpers from `src/lib/supply.ts` — `getCirculatingRaw(coin)` for raw sums, `getCirculatingUSD(coin, rates)` for FX-converted totals. For cross-currency totals, always use USD variants with `derivePegRates()`
 - **Tailwind class names**: Must be complete static strings — never construct dynamically
 - **DefiLlama API quirk**: `/stablecoincharts/all` returns both `totalCirculating` and `totalCirculatingUSD`. Always use `totalCirculatingUSD` for cross-currency comparisons
-- **Price guards**: All formatters guard with `typeof price !== "number"` checks. `formatCurrency()` handles negative values (`-$5.00M` not `$-5.00M`) and non-finite values (returns `"N/A"`)
 - **BigInt precision**: `decodeUint256()` uses BigInt division to avoid precision loss above 2^53
 - **Table sort**: 24h/7d columns sort by **percentage** change, not absolute dollar delta
 

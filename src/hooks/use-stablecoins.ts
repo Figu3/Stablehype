@@ -17,18 +17,3 @@ export function useStablecoins() {
     staleTime: 5 * 60 * 1000,
   });
 }
-
-async function fetchStablecoinDetail(id: string) {
-  const res = await fetch(`${API_BASE}/api/stablecoin/${encodeURIComponent(id)}`);
-  if (!res.ok) throw new Error(`Failed to fetch stablecoin ${id}`);
-  return res.json();
-}
-
-export function useStablecoinDetail(id: string) {
-  return useQuery({
-    queryKey: ["stablecoin", id],
-    queryFn: () => fetchStablecoinDetail(id),
-    enabled: !!id,
-    staleTime: 5 * 60 * 1000,
-  });
-}

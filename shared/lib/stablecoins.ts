@@ -1,9 +1,5 @@
-import type { StablecoinMeta, FilterTag } from "./types";
-import { getFilterTags } from "./types";
+import type { StablecoinMeta } from "./types";
 import { EXTENDED_STABLECOINS } from "./stablecoins-extended";
-
-/** Stablecoin IDs that have Clear Protocol v0.2 oracle coverage */
-export const CLEAR_ORACLE_IDS = new Set(["1", "2", "118", "146", "209"]);
 
 // Helper to reduce boilerplate
 interface StablecoinOpts {
@@ -1088,14 +1084,6 @@ export const TRACKED_STABLECOINS: StablecoinMeta[] = [
 
 // --- Lookup helpers ---
 
-export function getTrackedIds(): Set<string> {
-  return new Set(TRACKED_STABLECOINS.map((s) => s.id));
-}
-
 export function findStablecoinMeta(id: string): StablecoinMeta | undefined {
   return TRACKED_STABLECOINS.find((s) => s.id === id);
-}
-
-export function filterByTag(tag: FilterTag): StablecoinMeta[] {
-  return TRACKED_STABLECOINS.filter((s) => getFilterTags(s).includes(tag));
 }

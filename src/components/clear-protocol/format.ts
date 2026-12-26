@@ -1,17 +1,3 @@
-import { ORACLE_DECIMALS } from "@/lib/clear-contracts";
-
-export function formatOraclePrice(raw: bigint): string {
-  const divisor = BigInt(10) ** BigInt(ORACLE_DECIMALS);
-  const whole = raw / divisor;
-  const frac = (raw < BigInt(0) ? -raw : raw) % divisor;
-  const fracStr = frac.toString().padStart(ORACLE_DECIMALS, "0").slice(0, 5);
-  return `$${whole}.${fracStr}`;
-}
-
-export function formatBps(bps: bigint): string {
-  return `${(Number(bps) / 100).toFixed(2)}%`;
-}
-
 export function formatAge(seconds: number): string {
   if (seconds < 0) return "just now";
   if (seconds < 60) return `${seconds}s ago`;
