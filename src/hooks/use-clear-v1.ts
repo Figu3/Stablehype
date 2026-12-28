@@ -221,12 +221,23 @@ export interface ClearV1Event {
   token_out: string | null;
   volume_token: string | null;
   volume_units: number | null;
+  /** volume_units at par, with bLP at that day's redemption price. Absent from an older Worker. */
+  volume_usd?: number | null;
   /** Swaps only: 1 when Kyber's executor charged a fee in the same tx. Absent from an older Worker. */
   via_kyber?: number | null;
   /** 1 on each leg of a deposit and a withdrawal of two assets in one tx. Absent from an older Worker. */
   fee_bypass?: number | null;
   /** 1 on a rebalance that Sève's Safes did not make. Absent from an older Worker. */
   outside_rebalance?: number | null;
+}
+
+/** A Base deposit or withdrawal in the tx of a swap or rebalance that starts or ends in bLP. */
+export interface ClearV1Leg {
+  tx_hash: string;
+  log_index: number;
+  kind: "deposit" | "withdraw";
+  /** What went in or came out: two assets when it was proportional. */
+  tokens: string[];
 }
 
 async function get<T>(path: string): Promise<T> {
@@ -286,7 +297,7 @@ export const useClearV1Activity = (kind: string | null, opts: { actors?: readonl
   if (opts.actors?.length) params.set("actor", opts.actors.join(","));
   return useQuery({
     queryKey: ["clear-v1-activity", params.toString()],
-    queryFn: () => get<{ events: ClearV1Event[]; updatedAt: number | null; tokens: Record<string, { symbol: string; decimals: number }> }>(`/api/clear-v1-activity?${params}`),
+    queryFn: () => get<{ events: ClearV1Event[]; legs?: ClearV1Leg[]; updatedAt: number | null; tokens: Record<string, { symbol: string; decimals: number }> }>(`/api/clear-v1-activity?${params}`),
     ...FAST_POLL,
   });
 };

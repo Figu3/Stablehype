@@ -521,6 +521,37 @@ describe("clear-v1 activity", () => {
     expect(calls.some((c) => c.sql.includes("tx_hash IN"))).toBe(false);
   });
 
+  it("returns the Base legs behind a swap with a bLP end, and values bLP at that day's redemption price", async () => {
+    const USDS = "0xdc035d45d973e3ec169d2276ddab16f1e407384f";
+    const META = "0x070f56b62e3352d6d8fa52024bbf4c51d6917317";
+    const row = (tx: string, o: object) => ({ tx_hash: tx, contract: META, kind: "swap", date: "2026-12-20", token_in: USDS, token_out: V1_BASE_RESERVE, volume_token: V1_BASE_RESERVE, volume_units: 100, ...o });
+    const leg = (tx: string, log_index: number, o: object) => ({ tx_hash: tx, log_index, contract: V1_BASE_RESERVE, kind: "withdraw", event_name: "Withdraw", token_in: null, token_out: null, args_json: "{}", ...o });
+    const { db, calls } = fakeDb((sql) => {
+      if (sql.includes("FROM cache")) return null;
+      if (sql.includes("MAX(timestamp)")) return { t: 1 };
+      if (sql.includes("clear_v1_snapshots")) return [{ date: "2026-12-20", p: 1.02 }];
+      if (sql.includes("LIMIT")) return [row("0x1", {}), row("0x2", {}), row("0x3", { token_in: USDT, token_out: USDC, volume_token: USDC })];
+      if (sql.includes("tx_hash IN")) return [
+        leg("0x1", 9, { args_json: JSON.stringify({ lpBurned: "5", amounts: ["11", "0"] }) }),
+        leg("0x2", 9, { args_json: JSON.stringify({ lpBurned: "5", amounts: ["11", "7"] }) }),
+        leg("0x2", 12, { event_name: "SingleAssetWithdraw", token_out: USDT }),
+        leg("0x2", 5, { kind: "deposit", event_name: "SingleAssetDeposit", token_in: USDC }),
+        leg("0x2", 14, { contract: META, event_name: "SingleAssetWithdraw", token_out: USDS }),
+      ];
+      return [];
+    });
+    const body = await (await handleClearV1Activity(db, new URL("https://x/api/clear-v1-activity?kind=swap"))).json() as
+      { events: { volume_usd: number }[]; legs: unknown[] };
+    expect(body.events.map((e) => e.volume_usd)).toEqual([102, 102, 100]);
+    expect(body.legs).toEqual([
+      { tx_hash: "0x1", log_index: 9, kind: "withdraw", tokens: [USDC] },
+      { tx_hash: "0x2", log_index: 9, kind: "withdraw", tokens: [USDC, USDT] },
+      { tx_hash: "0x2", log_index: 12, kind: "withdraw", tokens: [USDT] },
+      { tx_hash: "0x2", log_index: 5, kind: "deposit", tokens: [USDC] },
+    ]);
+    expect(calls.filter((c) => c.sql.includes("tx_hash IN")).map((c) => c.binds)).toEqual([["0x1", "0x2"]]);
+  });
+
   it("caps limit at 200 and filters by kind", async () => {
     const { calls } = await run("limit=9999&kind=swap&offset=5");
     expect(calls[0].binds).toEqual(["swap", 200, 5]);
