@@ -2,8 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { API_BASE } from "@/lib/api";
-import { V1_KNOWN_ACTORS, V1_TOKENS, v1EventTag, v1SwapOrigin, type ActorTag, type SwapOrigin } from "@shared/lib/clear-v1-config";
-import type { ClearV1Event } from "@/hooks/use-clear-v1";
+import { V1_BASE_RESERVE, V1_KNOWN_ACTORS, V1_TOKENS, v1EventTag, v1SwapOrigin, type ActorTag, type SwapOrigin } from "@shared/lib/clear-v1-config";
+import type { ClearV1Event, ClearV1Leg } from "@/hooks/use-clear-v1";
 
 export interface ClearSwap {
   type: "swap";
@@ -34,7 +34,14 @@ export interface ClearRebalance {
   amountOutUsd: number;
 }
 
+export interface TxToken {
+  address: string;
+  symbol: string | null;
+}
+
 export type ClearTransaction = (ClearSwap | ClearRebalance) & {
+  /** V1 only: every token the trade went through inside Clear. A stop holds two when bLP was withdrawn as both Base assets. */
+  path?: TxToken[][];
   v1?: boolean;
   tag?: ActorTag | null;
   /** The address the tag names: the first known one of actor, sender and target, else the sender. */
@@ -88,37 +95,68 @@ export function useClearTransactions(opts: UseTransactionsOptions = {}) {
 }
 
 /**
- * V1 swaps and rebalances as terminal rows, one per tx and kind. A swap routed through a Meta
- * reserve logs one event per reserve (GHO to bLP, then USDT to USDC on Base), so its row runs
- * from the first leg's tokenIn to the last leg's tokenOut, with the largest leg's amount, the
- * overview's volume rule. Amounts are at par, in that leg's output units.
+ * The tokens a trade went through inside Clear, as addresses. Swapping a Meta's native only reaches
+ * bLP: the trade gets there by a Base deposit just before, or leaves by a withdrawal just after.
+ * Other deposits and withdrawals in the tx are not part of the trade and are left out.
+ */
+function tradePath(swaps: ClearV1Event[], legs: ClearV1Leg[]): string[][] {
+  const sorted = [...swaps].sort((a, b) => a.log_index - b.log_index);
+  const hops = sorted.flatMap((s, i) => {
+    const tokenIn = [s.token_in ?? ""], tokenOut = [s.token_out ?? ""];
+    const own = [{ from: tokenIn, to: tokenOut }];
+    const after = sorted[i - 1]?.log_index ?? -1, before = sorted[i + 1]?.log_index ?? Infinity;
+    if (s.token_in === V1_BASE_RESERVE) {
+      const deposits = legs.filter((l) => l.kind === "deposit" && l.log_index > after && l.log_index < s.log_index);
+      if (deposits.length) own.unshift({ from: [...new Set(deposits.flatMap((l) => l.tokens))], to: tokenIn });
+    }
+    if (s.token_out === V1_BASE_RESERVE) {
+      const withdrawals = legs.filter((l) => l.kind === "withdraw" && l.log_index > s.log_index && l.log_index < before);
+      if (withdrawals.length) own.push({ from: tokenOut, to: [...new Set(withdrawals.flatMap((l) => l.tokens))] });
+    }
+    return own;
+  });
+  const path = [hops[0].from, hops[0].to];
+  for (const [i, hop] of hops.entries()) {
+    if (i === 0) continue;
+    const prev = hops[i - 1];
+    if (String(prev.from) === String(hop.from) && String(prev.to) === String(hop.to)) continue; // the same swap again
+    // Two trades that do not connect: only the ends are certain.
+    if (!hop.from.some((t) => path[path.length - 1].includes(t))) return [hops[0].from, hops[hops.length - 1].to];
+    path.push(hop.to);
+  }
+  return path;
+}
+
+/**
+ * V1 swaps and rebalances as terminal rows, one per tx and kind, each with its full path inside
+ * Clear (see tradePath) and the largest leg's amount, the overview's volume rule. Amounts are at
+ * par, bLP at its redemption price.
  */
 export function toV1Transactions(
   events: ClearV1Event[],
   tokens: Record<string, { symbol: string }> = V1_TOKENS,
-): ClearTransaction[] {
-  const legs = new Map<string, { first: ClearV1Event; last: ClearV1Event; units: number }>();
+  legs: ClearV1Leg[] = [],
+): (ClearTransaction & { path: TxToken[][] })[] {
+  const trades = new Map<string, ClearV1Event[]>();
   for (const e of events) {
     const key = `${e.tx_hash}-${e.kind}`;
-    const l = legs.get(key);
-    if (!l) {
-      legs.set(key, { first: e, last: e, units: e.volume_units ?? 0 });
-      continue;
-    }
-    if (e.log_index < l.first.log_index) l.first = e;
-    if (e.log_index > l.last.log_index) l.last = e;
-    l.units = Math.max(l.units, e.volume_units ?? 0);
+    trades.set(key, [...(trades.get(key) ?? []), e]);
   }
+  const legsByTx = new Map<string, ClearV1Leg[]>();
+  for (const l of legs) legsByTx.set(l.tx_hash, [...(legsByTx.get(l.tx_hash) ?? []), l]);
   const seen = new Set<string>();
-  return events.flatMap<ClearTransaction>((row) => {
+  return events.flatMap<ClearTransaction & { path: TxToken[][] }>((row) => {
     const key = `${row.tx_hash}-${row.kind}`;
     if (seen.has(key)) return [];
     seen.add(key);
-    const { first: e, last, units } = legs.get(key)!;
-    const token = (address: string | null) => ({
-      address: address ?? "",
+    const swaps = trades.get(key)!;
+    const e = swaps.reduce((a, b) => (b.log_index < a.log_index ? b : a));
+    const amount = Math.max(...swaps.map((s) => s.volume_usd ?? s.volume_units ?? 0));
+    const token = (address: string): TxToken => ({
+      address,
       symbol: address ? (tokens[address.toLowerCase()]?.symbol ?? V1_TOKENS[address.toLowerCase()]?.symbol ?? null) : null,
     });
+    const path = tradePath(swaps, legsByTx.get(row.tx_hash) ?? []).map((stop) => stop.map(token));
     const base = {
       v1: true,
       tag: v1EventTag(e.actor, e.tx_from, e.tx_to),
@@ -127,10 +165,11 @@ export function toV1Transactions(
       blockNumber: e.block_number,
       timestamp: e.timestamp,
       date: new Date(e.timestamp * 1000).toISOString().slice(0, 10),
-      tokenIn: token(e.token_in),
-      tokenOut: token(last.token_out),
-      amountInUsd: units,
-      amountOutUsd: units,
+      path,
+      tokenIn: path[0][0],
+      tokenOut: path[path.length - 1][0],
+      amountInUsd: amount,
+      amountOutUsd: amount,
     };
     return e.kind === "swap"
       ? [{ ...base, type: "swap" as const, origin: v1SwapOrigin(e), receiver: e.actor ?? "", fees: { treasuryFeeIou: null, lpFeeIou: null } }]
