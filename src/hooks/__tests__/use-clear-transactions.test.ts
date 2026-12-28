@@ -137,6 +137,24 @@ describe("toV1Transactions path", () => {
   it("ends on both assets of a proportional withdrawal (tx 0xda9c07e7)", () => {
     expect(path([event({ log_index: 376, token_in: USDS, token_out: BLP })], [leg(381, "withdraw", USDC, USDT)])).toBe("USDS > bLP > USDC + USDT");
   });
+  const split = (legs: ClearV1Leg[]) =>
+    toV1Transactions([event({ log_index: 376, token_in: USDS, token_out: BLP })], undefined, legs)[0].path[2].map((t) => [t.symbol, t.share]);
+  it("gives each coin's share of a two-coin payout (tx 0xda9c07e7)", () => {
+    const [usdc, usdt] = split([{ ...leg(381, "withdraw", USDC, USDT), amounts: [11011.62, 5712.48] }]);
+    expect([usdc[0], usdt[0]]).toEqual(["USDC", "USDT"]);
+    expect(usdc[1]).toBeCloseTo(0.6584, 4);
+    expect(usdt[1]).toBeCloseTo(0.3416, 4);
+  });
+  it("adds up several withdrawals before taking the shares", () => {
+    expect(split([{ ...leg(381, "withdraw", USDC, USDT), amounts: [10, 20] }, { ...leg(390, "withdraw", USDC), amounts: [10] }]))
+      .toEqual([["USDC", 0.5], ["USDT", 0.5]]);
+  });
+  it("hides a coin under 1% of the payout (tx 0xb143c7a3)", () => {
+    expect(split([{ ...leg(381, "withdraw", USDC, USDT), amounts: [0.003, 32.91] }])).toEqual([["USDT", undefined]]);
+  });
+  it("shows both coins without shares when the Worker sends no amounts", () => {
+    expect(split([leg(381, "withdraw", USDC, USDT)])).toEqual([["USDC", undefined], ["USDT", undefined]]);
+  });
   it("starts from the asset deposited for bLP (tx 0x604ebd9a)", () => {
     expect(path([event({ log_index: 491, token_in: BLP, token_out: USDG })], [leg(484, "deposit", USDT)])).toBe("USDT > bLP > USDG");
   });

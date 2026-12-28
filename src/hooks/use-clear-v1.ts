@@ -238,6 +238,8 @@ export interface ClearV1Leg {
   kind: "deposit" | "withdraw";
   /** What went in or came out: two assets when it was proportional. */
   tokens: string[];
+  /** Units of each token, same order. Absent from an older Worker. */
+  amounts?: number[];
 }
 
 async function get<T>(path: string): Promise<T> {

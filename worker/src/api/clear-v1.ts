@@ -4,7 +4,7 @@ import { STATE_CACHE_KEY, type V1State } from "../cron/sync-clear-v1-state";
 import { loadRegistry } from "../lib/clear-v1-registry";
 import { loadRemarks, remarkRatios } from "../lib/clear-v1-remarks";
 import { loadMm, mmWindow } from "../lib/seve-mm";
-import { SEVE_SAFES, V1_BASE_RESERVE, V1_GAS_WATCHLIST, V1_KYBER_EXECUTOR, V1_ORIGIN_CATEGORIES, v1SwapOrigin } from "@shared/lib/clear-v1-config";
+import { SEVE_SAFES, V1_BASE_RESERVE, V1_GAS_WATCHLIST, V1_KYBER_EXECUTOR, V1_ORIGIN_CATEGORIES, v1SwapOrigin, type V1Registry } from "@shared/lib/clear-v1-config";
 
 const PERIODS = [1, 7, 30, 90];
 const APR_DAYS = 7;
@@ -330,17 +330,20 @@ const MAX_ACTORS = 10;
 // D1 takes 100 bound values per statement.
 const HASHES_PER_LOOKUP = 90;
 type ActivityRow = { tx_hash: string; contract: string; kind: string; token_in: string | null; token_out: string | null; actor?: string | null; tx_from?: string | null };
-type LiquidityRow = ActivityRow & { log_index: number; event_name: string; args_json: string };
+type LiquidityRow = ActivityRow & { log_index: number; event_name: string; volume_units: number | null; args_json: string };
 
 /**
- * The assets a Base deposit took in or a Base withdrawal paid out. A proportional one names no
+ * The assets a Base deposit took in or a Base withdrawal paid out, and how much of each. A proportional one names no
  * asset in its columns: its event lists one amount per Base asset, in the reserve's own order.
  */
-function legTokens(e: LiquidityRow, baseAssets: string[]): string[] {
+function legAssets(e: LiquidityRow, baseAssets: string[], tokens: V1Registry["tokens"]): { tokens: string[]; amounts: number[] } {
   const single = e.token_in ?? e.token_out;
-  if (single) return [single];
+  if (single) return { tokens: [single], amounts: [e.volume_units ?? 0] };
   const { amounts } = JSON.parse(e.args_json) as { amounts?: string[] };
-  return baseAssets.filter((_, i) => BigInt(amounts?.[i] ?? 0) > 0n);
+  const paid = baseAssets
+    .map((token, i) => ({ token, amount: Number(amounts?.[i] ?? 0) / 10 ** tokens[token].decimals }))
+    .filter((a) => a.amount > 0);
+  return { tokens: paid.map((a) => a.token), amounts: paid.map((a) => a.amount) };
 }
 
 /** A swap or rebalance that starts or ends in bLP: its trade enters or leaves through a Base deposit or withdrawal. */
@@ -354,7 +357,7 @@ async function liquidityLegs(db: D1Database, txs: string[]): Promise<LiquidityRo
     const chunk = txs.slice(i, i + HASHES_PER_LOOKUP);
     const found = await db
       .prepare(
-        `SELECT tx_hash, log_index, contract, kind, event_name, token_in, token_out, args_json FROM clear_v1_events
+        `SELECT tx_hash, log_index, contract, kind, event_name, token_in, token_out, volume_units, args_json FROM clear_v1_events
          WHERE kind IN ('deposit', 'withdraw') AND tx_hash IN (${chunk.map(() => "?").join(", ")})`
       )
       .bind(...chunk).all<LiquidityRow>();
@@ -408,7 +411,7 @@ export async function handleClearV1Activity(db: D1Database, url: URL): Promise<R
     const baseAssets = registry.reserves.find((r) => r.address === V1_BASE_RESERVE)?.legs ?? [];
     const legs = liquidity
       .filter((e) => e.contract === V1_BASE_RESERVE && blpTxs.has(e.tx_hash))
-      .map((e) => ({ tx_hash: e.tx_hash, log_index: e.log_index, kind: e.kind, tokens: legTokens(e, baseAssets) }));
+      .map((e) => ({ tx_hash: e.tx_hash, log_index: e.log_index, kind: e.kind, ...legAssets(e, baseAssets, registry.tokens) }));
     const prices: BlpPrices = new Map(priceRows.results.map((r) => [r.date, r.p]));
     // outside_rebalance: a rebalance that Sève's Safes did not make (see isOutsideRebalance).
     const seve = new Set<string>(SEVE_SAFES.map((s) => s.address));

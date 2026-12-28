@@ -68,7 +68,7 @@ function formatAge(ts: number): string {
 
 /** Every stop of a trade inside Clear. A v0.2 row has its two ends only. */
 const pathOf = (tx: ClearTransaction): TxToken[][] => tx.path ?? [[tx.tokenIn], [tx.tokenOut]];
-const PATH_COLUMN = "min-w-[120px] sm:w-60 sm:shrink-0";
+const PATH_COLUMN = "min-w-[120px] sm:w-72 sm:shrink-0";
 
 const EMPTY_CELL = "text-[10px] text-muted-foreground/40";
 
@@ -182,7 +182,17 @@ function TxRow({ tx, showOutVsIn }: { tx: ClearTransaction; showOutVsIn: boolean
           <Fragment key={i}>
             {i > 0 && <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" aria-label="to" />}
             <span className="text-sm font-medium text-foreground whitespace-nowrap">
-              {stop.map((t) => t.symbol ?? t.address.slice(0, 6)).join(" + ")}
+              {stop.map((t, j) => (
+                <Fragment key={t.address}>
+                  {j > 0 && " + "}
+                  {t.symbol ?? t.address.slice(0, 6)}
+                  {t.share !== undefined && (
+                    <span className="ml-1 text-[10px] font-normal text-muted-foreground" title="Share of what Clear paid out or took in at this step">
+                      {Math.round(t.share * 100)}%
+                    </span>
+                  )}
+                </Fragment>
+              ))}
             </span>
           </Fragment>
         ))}

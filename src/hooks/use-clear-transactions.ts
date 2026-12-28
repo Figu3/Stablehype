@@ -37,6 +37,8 @@ export interface ClearRebalance {
 export interface TxToken {
   address: string;
   symbol: string | null;
+  /** 0 to 1, at par: this coin's part of a stop that holds two. */
+  share?: number;
 }
 
 export type ClearTransaction = (ClearSwap | ClearRebalance) & {
@@ -94,24 +96,40 @@ export function useClearTransactions(opts: UseTransactionsOptions = {}) {
   });
 }
 
+type Stop = { address: string; share?: number }[];
+/** A coin under this part of a two-coin deposit or withdrawal is left out: the reserve held next to none of it. */
+const MIN_SHARE = 0.01;
+
+/** The coins of some deposits or withdrawals together, with each one's share when more than one is left. */
+function legsStop(legs: ClearV1Leg[]): Stop {
+  const units = new Map<string, number>();
+  for (const l of legs) l.tokens.forEach((t, i) => units.set(t, (units.get(t) ?? 0) + (l.amounts?.[i] ?? 0)));
+  const total = [...units.values()].reduce((a, b) => a + b, 0);
+  if (legs.some((l) => !l.amounts) || total <= 0) return [...units.keys()].map((address) => ({ address }));
+  const kept = [...units].filter(([, u]) => u / total >= MIN_SHARE);
+  return kept.length === 1 ? [{ address: kept[0][0] }] : kept.map(([address, u]) => ({ address, share: u / total }));
+}
+
+const sameCoins = (a: Stop, b: Stop) => a.map((t) => t.address).join() === b.map((t) => t.address).join();
+
 /**
  * The tokens a trade went through inside Clear, as addresses. Swapping a Meta's native only reaches
  * bLP: the trade gets there by a Base deposit just before, or leaves by a withdrawal just after.
  * Other deposits and withdrawals in the tx are not part of the trade and are left out.
  */
-function tradePath(swaps: ClearV1Event[], legs: ClearV1Leg[]): string[][] {
+function tradePath(swaps: ClearV1Event[], legs: ClearV1Leg[]): Stop[] {
   const sorted = [...swaps].sort((a, b) => a.log_index - b.log_index);
   const hops = sorted.flatMap((s, i) => {
-    const tokenIn = [s.token_in ?? ""], tokenOut = [s.token_out ?? ""];
+    const tokenIn: Stop = [{ address: s.token_in ?? "" }], tokenOut: Stop = [{ address: s.token_out ?? "" }];
     const own = [{ from: tokenIn, to: tokenOut }];
     const after = sorted[i - 1]?.log_index ?? -1, before = sorted[i + 1]?.log_index ?? Infinity;
     if (s.token_in === V1_BASE_RESERVE) {
       const deposits = legs.filter((l) => l.kind === "deposit" && l.log_index > after && l.log_index < s.log_index);
-      if (deposits.length) own.unshift({ from: [...new Set(deposits.flatMap((l) => l.tokens))], to: tokenIn });
+      if (deposits.length) own.unshift({ from: legsStop(deposits), to: tokenIn });
     }
     if (s.token_out === V1_BASE_RESERVE) {
       const withdrawals = legs.filter((l) => l.kind === "withdraw" && l.log_index > s.log_index && l.log_index < before);
-      if (withdrawals.length) own.push({ from: tokenOut, to: [...new Set(withdrawals.flatMap((l) => l.tokens))] });
+      if (withdrawals.length) own.push({ from: tokenOut, to: legsStop(withdrawals) });
     }
     return own;
   });
@@ -119,9 +137,9 @@ function tradePath(swaps: ClearV1Event[], legs: ClearV1Leg[]): string[][] {
   for (const [i, hop] of hops.entries()) {
     if (i === 0) continue;
     const prev = hops[i - 1];
-    if (String(prev.from) === String(hop.from) && String(prev.to) === String(hop.to)) continue; // the same swap again
+    if (sameCoins(prev.from, hop.from) && sameCoins(prev.to, hop.to)) continue; // the same swap again
     // Two trades that do not connect: only the ends are certain.
-    if (!hop.from.some((t) => path[path.length - 1].includes(t))) return [hops[0].from, hops[hops.length - 1].to];
+    if (!hop.from.some((t) => path[path.length - 1].some((p) => p.address === t.address))) return [hops[0].from, hops[hops.length - 1].to];
     path.push(hop.to);
   }
   return path;
@@ -152,8 +170,9 @@ export function toV1Transactions(
     const swaps = trades.get(key)!;
     const e = swaps.reduce((a, b) => (b.log_index < a.log_index ? b : a));
     const amount = Math.max(...swaps.map((s) => s.volume_usd ?? s.volume_units ?? 0));
-    const token = (address: string): TxToken => ({
+    const token = ({ address, share }: Stop[number]): TxToken => ({
       address,
+      share,
       symbol: address ? (tokens[address.toLowerCase()]?.symbol ?? V1_TOKENS[address.toLowerCase()]?.symbol ?? null) : null,
     });
     const path = tradePath(swaps, legsByTx.get(row.tx_hash) ?? []).map((stop) => stop.map(token));

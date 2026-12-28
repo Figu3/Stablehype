@@ -532,10 +532,10 @@ describe("clear-v1 activity", () => {
       if (sql.includes("clear_v1_snapshots")) return [{ date: "2026-12-20", p: 1.02 }];
       if (sql.includes("LIMIT")) return [row("0x1", {}), row("0x2", {}), row("0x3", { token_in: USDT, token_out: USDC, volume_token: USDC })];
       if (sql.includes("tx_hash IN")) return [
-        leg("0x1", 9, { args_json: JSON.stringify({ lpBurned: "5", amounts: ["11", "0"] }) }),
-        leg("0x2", 9, { args_json: JSON.stringify({ lpBurned: "5", amounts: ["11", "7"] }) }),
-        leg("0x2", 12, { event_name: "SingleAssetWithdraw", token_out: USDT }),
-        leg("0x2", 5, { kind: "deposit", event_name: "SingleAssetDeposit", token_in: USDC }),
+        leg("0x1", 9, { args_json: JSON.stringify({ lpBurned: "5", amounts: ["11000000", "0"] }) }),
+        leg("0x2", 9, { args_json: JSON.stringify({ lpBurned: "5", amounts: ["11000000", "7000000"] }) }),
+        leg("0x2", 12, { event_name: "SingleAssetWithdraw", token_out: USDT, volume_units: 3 }),
+        leg("0x2", 5, { kind: "deposit", event_name: "SingleAssetDeposit", token_in: USDC, volume_units: 4 }),
         leg("0x2", 14, { contract: META, event_name: "SingleAssetWithdraw", token_out: USDS }),
       ];
       return [];
@@ -544,10 +544,10 @@ describe("clear-v1 activity", () => {
       { events: { volume_usd: number }[]; legs: unknown[] };
     expect(body.events.map((e) => e.volume_usd)).toEqual([102, 102, 100]);
     expect(body.legs).toEqual([
-      { tx_hash: "0x1", log_index: 9, kind: "withdraw", tokens: [USDC] },
-      { tx_hash: "0x2", log_index: 9, kind: "withdraw", tokens: [USDC, USDT] },
-      { tx_hash: "0x2", log_index: 12, kind: "withdraw", tokens: [USDT] },
-      { tx_hash: "0x2", log_index: 5, kind: "deposit", tokens: [USDC] },
+      { tx_hash: "0x1", log_index: 9, kind: "withdraw", tokens: [USDC], amounts: [11] },
+      { tx_hash: "0x2", log_index: 9, kind: "withdraw", tokens: [USDC, USDT], amounts: [11, 7] },
+      { tx_hash: "0x2", log_index: 12, kind: "withdraw", tokens: [USDT], amounts: [3] },
+      { tx_hash: "0x2", log_index: 5, kind: "deposit", tokens: [USDC], amounts: [4] },
     ]);
     expect(calls.filter((c) => c.sql.includes("tx_hash IN")).map((c) => c.binds)).toEqual([["0x1", "0x2"]]);
   });
