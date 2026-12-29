@@ -225,10 +225,9 @@ export default function StatusClient() {
         </p>
         <p>
           Typical update cadences: prices &amp; supply every 15 minutes,
-          DEX liquidity every 10 minutes, and USDS status, Bluechip
-          ratings, oracle gas, and the market index every 15 minutes.
-          Clear on-chain transaction syncs and chart history refresh every
-          5 minutes; FX rates and log pruning run every 2 hours.
+          DEX liquidity every 10 minutes, and Clear V1 state and the market
+          index every 15 minutes. Clear on-chain transaction syncs and chart
+          history refresh every 5 minutes; FX rates run every 2 hours.
         </p>
       </div>
     </div>

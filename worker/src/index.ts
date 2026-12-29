@@ -1,19 +1,8 @@
 import { route } from "./router";
 import { syncStablecoins } from "./cron/sync-stablecoins";
 import { syncStablecoinCharts } from "./cron/sync-stablecoin-charts";
-import { syncUsdsStatus } from "./cron/sync-usds-status";
-import { syncBluechip } from "./cron/sync-bluechip";
 import { syncFxRates } from "./cron/sync-fx-rates";
 import { syncDexLiquidity } from "./cron/sync-dex-liquidity";
-import { syncPriceSources } from "./cron/sync-price-sources";
-import { pruneHistory } from "./cron/prune-history";
-import { syncLogos } from "./cron/sync-logos";
-import { syncSwapVolume } from "./cron/sync-swap-volume";
-import { syncRebalanceVolume } from "./cron/sync-rebalance-volume";
-import { syncSafeGsmFees } from "./cron/sync-safe-gsm-fees";
-import { syncSafeGsmFeesPlasma } from "./cron/sync-safe-gsm-fees-plasma";
-import { syncOracleGas } from "./cron/sync-oracle-gas";
-import { syncVaultSnapshot } from "./cron/sync-vault-snapshot";
 import { syncMarketIndex } from "./cron/sync-market-index";
 import { syncSeveTransfers } from "./cron/sync-seve-transfers";
 import { syncSeveReserveTransfers, syncSeveShareTransfers } from "./cron/sync-seve-reserve-transfers";
@@ -27,22 +16,15 @@ import { createLogger } from "./lib/logger";
 interface Env {
   DB: D1Database;
   CORS_ORIGIN: string;
-  ETHERSCAN_API_KEY?: string;
-  TRONGRID_API_KEY?: string;
-  DRPC_API_KEY?: string;
-  ADMIN_KEY?: string;
-  READ_KEY?: string;
   GRAPH_API_KEY?: string;
   ROUTEMESH_RPC_URL?: string;
-  /** HMAC SHA-256 shared secret used to authenticate Sève bot ingest. */
-  SEVE_HMAC_SECRET?: string;
 }
 
 function corsHeaders(origin: string): Record<string, string> {
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Admin-Key, X-Api-Key, X-Read-Key, X-Seve-Signature",
+    "Access-Control-Allow-Headers": "Content-Type",
     "Access-Control-Max-Age": "86400",
   };
 }
@@ -97,8 +79,7 @@ export default {
     }
 
     const response = await route(
-      url, env.DB, ctx, request, env.ADMIN_KEY, env.ETHERSCAN_API_KEY,
-      env.READ_KEY, env.SEVE_HMAC_SECRET, env.ROUTEMESH_RPC_URL,
+      url, env.DB, ctx, request, env.ROUTEMESH_RPC_URL,
     );
 
     if (!response) {
@@ -149,15 +130,9 @@ export default {
 
     switch (cron) {
       case "*/5 * * * *":
-        // Clear tx syncs (swap + rebalance + GSM fees) — each ~1–few getLogs calls.
-        // sync-stablecoin-charts is ~2 calls, safe to share. sync-stablecoins' 4-pass
-        // enrichment burns hundreds of subrequests and has been moved off */5 to
-        // stop it starving the Clear syncs; see 3,18,33,48 tick below.
+        // Clear V1 and Sève log syncs. sync-stablecoins burns hundreds of subrequests, so it
+        // runs on its own 3,18,33,48 tick to stop it starving these.
         ctx.waitUntil(tracked("sync-stablecoin-charts", () => syncStablecoinCharts(env.DB)));
-        ctx.waitUntil(tracked("sync-swap-volume", () => syncSwapVolume(env.DB, env.ROUTEMESH_RPC_URL ?? null)));
-        ctx.waitUntil(tracked("sync-rebalance-volume", () => syncRebalanceVolume(env.DB, env.ROUTEMESH_RPC_URL ?? null, env.ETHERSCAN_API_KEY ?? null)));
-        ctx.waitUntil(tracked("sync-safe-gsm-fees", () => syncSafeGsmFees(env.DB, env.ETHERSCAN_API_KEY ?? null)));
-        ctx.waitUntil(tracked("sync-safe-gsm-fees-plasma", () => syncSafeGsmFeesPlasma(env.DB)));
         ctx.waitUntil(tracked("sync-clear-v1-events", () => syncClearV1Events(env.DB, env.ROUTEMESH_RPC_URL ?? null)));
         ctx.waitUntil(tracked("sync-seve-transfers", () => syncSeveTransfers(env.DB, env.ROUTEMESH_RPC_URL ?? null)));
         ctx.waitUntil(tracked("sync-seve-reserve-transfers", () => syncSeveReserveTransfers(env.DB, env.ROUTEMESH_RPC_URL ?? null)));
@@ -165,22 +140,12 @@ export default {
         break;
       case "3,18,33,48 * * * *":
         ctx.waitUntil(tracked("sync-stablecoins", () => syncStablecoins(env.DB)));
-        ctx.waitUntil(tracked("sync-vault-snapshot", () => syncVaultSnapshot(env.DB, env.ETHERSCAN_API_KEY ?? null)));
         break;
       case "*/10 * * * *":
-        // Chain price-sources AFTER dex-liquidity so it reads fresh dex_prices data
-        ctx.waitUntil(
-          tracked("sync-dex-liquidity+price-sources", () =>
-            syncDexLiquidity(env.DB, env.GRAPH_API_KEY ?? null).then(() =>
-              syncPriceSources(env.DB, env.ROUTEMESH_RPC_URL ?? null)
-            )
-          )
-        );
+        // The job keeps its old name: a new one would leave a stale row in cron_health
+        ctx.waitUntil(tracked("sync-dex-liquidity+price-sources", () => syncDexLiquidity(env.DB, env.GRAPH_API_KEY ?? null)));
         break;
       case "*/15 * * * *":
-        ctx.waitUntil(tracked("sync-usds-status", () => syncUsdsStatus(env.DB, env.ETHERSCAN_API_KEY ?? null)));
-        ctx.waitUntil(tracked("sync-bluechip", () => syncBluechip(env.DB)));
-        ctx.waitUntil(tracked("sync-oracle-gas", () => syncOracleGas(env.DB, env.ROUTEMESH_RPC_URL ?? null, env.ETHERSCAN_API_KEY ?? null)));
         ctx.waitUntil(tracked("sync-market-index", () => syncMarketIndex(env.DB)));
         ctx.waitUntil(tracked("sync-clear-v1-state", () => syncClearV1State(env.DB, env.ROUTEMESH_RPC_URL ?? null)));
         ctx.waitUntil(tracked("sync-clear-v1-gas", () => syncClearV1Gas(env.DB, env.ROUTEMESH_RPC_URL ?? null)));
@@ -188,8 +153,6 @@ export default {
         break;
       case "0 */2 * * *":
         ctx.waitUntil(tracked("sync-fx-rates", () => syncFxRates(env.DB)));
-        ctx.waitUntil(tracked("prune-history", () => pruneHistory(env.DB)));
-        ctx.waitUntil(tracked("sync-logos", () => syncLogos(env.DB)));
         break;
     }
   },

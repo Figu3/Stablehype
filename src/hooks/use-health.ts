@@ -20,10 +20,6 @@ export interface HealthResponse {
   timestamp: number;
   caches: Record<string, CacheStatus>;
   crons: Record<string, CronJobHealth>;
-  botDb?: {
-    poolSnapshots: { rowCount: number; latestTs: number | null };
-    cexPriceHistory: { rowCount: number; latestTs: number | null };
-  };
 }
 
 async function fetchHealth(): Promise<HealthResponse> {

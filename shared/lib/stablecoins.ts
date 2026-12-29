@@ -1081,9 +1081,3 @@ export const TRACKED_STABLECOINS: StablecoinMeta[] = [
   ...CORE_STABLECOINS,
   ...EXTENDED_STABLECOINS.filter((s) => !CORE_IDS.has(s.id)),
 ];
-
-// --- Lookup helpers ---
-
-export function findStablecoinMeta(id: string): StablecoinMeta | undefined {
-  return TRACKED_STABLECOINS.find((s) => s.id === id);
-}
