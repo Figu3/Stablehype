@@ -1,10 +1,10 @@
 import { getCache, getLastBlock } from "../lib/db";
-import { computeBurnPerHour, computeFeeBypass, computeLpApr, computeNavApr, computeRemarkApr, computeRevenue, computeRunway, computeTvl, computeVolume, feeBypassKeys, isFeeBypassLeg, isOutsideRebalance, percentile, type BlpPrices, type MetricEvent } from "../lib/clear-v1-metrics";
+import { computeBurnPerHour, computeFeeBypass, computeLpApr, computeNavApr, computeRemarkApr, computeRevenue, computeRunway, computeTvl, computeVolume, feeBypassKeys, isFeeBypassLeg, isOutsideRebalance, percentile, priceOn, type BlpPrices, type MetricEvent } from "../lib/clear-v1-metrics";
 import { STATE_CACHE_KEY, type V1State } from "../cron/sync-clear-v1-state";
 import { loadRegistry } from "../lib/clear-v1-registry";
 import { loadRemarks, remarkRatios } from "../lib/clear-v1-remarks";
 import { loadMm, mmWindow } from "../lib/seve-mm";
-import { SEVE_SAFES, V1_GAS_WATCHLIST, V1_KYBER_EXECUTOR, V1_ORIGIN_CATEGORIES, v1SwapOrigin } from "@shared/lib/clear-v1-config";
+import { SEVE_SAFES, V1_BASE_RESERVE, V1_GAS_WATCHLIST, V1_KYBER_EXECUTOR, V1_ORIGIN_CATEGORIES, v1SwapOrigin, type V1Registry } from "@shared/lib/clear-v1-config";
 
 const PERIODS = [1, 7, 30, 90];
 const APR_DAYS = 7;
@@ -330,18 +330,37 @@ const MAX_ACTORS = 10;
 // D1 takes 100 bound values per statement.
 const HASHES_PER_LOOKUP = 90;
 type ActivityRow = { tx_hash: string; contract: string; kind: string; token_in: string | null; token_out: string | null; actor?: string | null; tx_from?: string | null };
+type LiquidityRow = ActivityRow & { log_index: number; event_name: string; volume_units: number | null; args_json: string };
+
+/**
+ * The assets a Base deposit took in or a Base withdrawal paid out, and how much of each. A proportional one names no
+ * asset in its columns: its event lists one amount per Base asset, in the reserve's own order.
+ */
+function legAssets(e: LiquidityRow, baseAssets: string[], tokens: V1Registry["tokens"]): { tokens: string[]; amounts: number[] } {
+  const single = e.token_in ?? e.token_out;
+  if (single) return { tokens: [single], amounts: [e.volume_units ?? 0] };
+  const { amounts } = JSON.parse(e.args_json) as { amounts?: string[] };
+  const paid = baseAssets
+    .map((token, i) => ({ token, amount: Number(amounts?.[i] ?? 0) / 10 ** tokens[token].decimals }))
+    .filter((a) => a.amount > 0);
+  return { tokens: paid.map((a) => a.token), amounts: paid.map((a) => a.amount) };
+}
+
+/** A swap or rebalance that starts or ends in bLP: its trade enters or leaves through a Base deposit or withdrawal. */
+const hasBlpEnd = (e: ActivityRow) =>
+  (e.kind === "swap" || e.kind === "rebalance") && (e.token_in === V1_BASE_RESERVE || e.token_out === V1_BASE_RESERVE);
 
 /** Every deposit and withdrawal of the given txs: a bypass leg may sit on another page or behind a filter. */
-async function liquidityLegs(db: D1Database, txs: string[]): Promise<ActivityRow[]> {
-  const legs: ActivityRow[] = [];
+async function liquidityLegs(db: D1Database, txs: string[]): Promise<LiquidityRow[]> {
+  const legs: LiquidityRow[] = [];
   for (let i = 0; i < txs.length; i += HASHES_PER_LOOKUP) {
     const chunk = txs.slice(i, i + HASHES_PER_LOOKUP);
     const found = await db
       .prepare(
-        `SELECT tx_hash, contract, kind, token_in, token_out FROM clear_v1_events
+        `SELECT tx_hash, log_index, contract, kind, event_name, token_in, token_out, volume_units, args_json FROM clear_v1_events
          WHERE kind IN ('deposit', 'withdraw') AND tx_hash IN (${chunk.map(() => "?").join(", ")})`
       )
-      .bind(...chunk).all<ActivityRow>();
+      .bind(...chunk).all<LiquidityRow>();
     legs.push(...found.results);
   }
   return legs;
@@ -369,29 +388,41 @@ export async function handleClearV1Activity(db: D1Database, url: URL): Promise<R
     // via_kyber: the swap's tx holds a fee charged by Kyber's executor, so Kyber routed it
     // even when the tx called another app (see v1SwapOrigin). The lookup hits the primary key.
     const sql =
-      `SELECT tx_hash, log_index, block_number, timestamp, contract, kind, event_name, actor, tx_from, tx_to,
+      `SELECT tx_hash, log_index, block_number, timestamp, date, contract, kind, event_name, actor, tx_from, tx_to,
               token_in, token_out, volume_token, volume_units,
               CASE WHEN kind = 'swap' THEN EXISTS (
                 SELECT 1 FROM clear_v1_events f WHERE f.tx_hash = e.tx_hash AND f.kind = 'alpha_fee' AND f.actor = ?
               ) ELSE 0 END via_kyber
        FROM clear_v1_events e ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
        ORDER BY block_number DESC, log_index DESC LIMIT ? OFFSET ?`;
-    const [rows, updatedAt, { registry }] = await Promise.all([
-      db.prepare(sql).bind(V1_KYBER_EXECUTOR, ...binds, limit, offset).all<ActivityRow>(),
+    const [rows, updatedAt, { registry }, priceRows] = await Promise.all([
+      db.prepare(sql).bind(V1_KYBER_EXECUTOR, ...binds, limit, offset).all<ActivityRow & { date: string; volume_token: string | null; volume_units: number | null }>(),
       newestEventTimestamp(db),
       loadRegistry(db),
+      db.prepare("SELECT date, blp_redemption_price p FROM clear_v1_snapshots WHERE blp_redemption_price IS NOT NULL")
+        .all<{ date: string; p: number }>(),
     ]);
     // fee_bypass: the row is one leg of a deposit and withdrawal of two assets in one tx (see feeBypassKeys).
-    const liquidityTxs = [...new Set(rows.results.filter((e) => e.kind === "deposit" || e.kind === "withdraw").map((e) => e.tx_hash))];
-    const bypasses = feeBypassKeys(liquidityTxs.length ? await liquidityLegs(db, liquidityTxs) : []);
+    const liquidityTxs = [...new Set(rows.results.filter((e) => e.kind === "deposit" || e.kind === "withdraw" || hasBlpEnd(e)).map((e) => e.tx_hash))];
+    const liquidity = liquidityTxs.length ? await liquidityLegs(db, liquidityTxs) : [];
+    const bypasses = feeBypassKeys(liquidity);
+    // legs: the Base deposits and withdrawals around the page's bLP swaps and rebalances.
+    const blpTxs = new Set(rows.results.filter(hasBlpEnd).map((e) => e.tx_hash));
+    const baseAssets = registry.reserves.find((r) => r.address === V1_BASE_RESERVE)?.legs ?? [];
+    const legs = liquidity
+      .filter((e) => e.contract === V1_BASE_RESERVE && blpTxs.has(e.tx_hash))
+      .map((e) => ({ tx_hash: e.tx_hash, log_index: e.log_index, kind: e.kind, ...legAssets(e, baseAssets, registry.tokens) }));
+    const prices: BlpPrices = new Map(priceRows.results.map((r) => [r.date, r.p]));
     // outside_rebalance: a rebalance that Sève's Safes did not make (see isOutsideRebalance).
     const seve = new Set<string>(SEVE_SAFES.map((s) => s.address));
     const events = rows.results.map((e) => ({
       ...e,
+      // At par, bLP at that day's redemption price: the overview's volume rule.
+      volume_usd: e.volume_units == null ? null : e.volume_units * priceOn(e.volume_token, e.date, prices),
       fee_bypass: isFeeBypassLeg(e, bypasses) ? 1 : 0,
       outside_rebalance: isOutsideRebalance(e, seve) ? 1 : 0,
     }));
-    return ok({ events, updatedAt, tokens: registry.tokens });
+    return ok({ events, legs, updatedAt, tokens: registry.tokens });
   } catch (err) {
     return fail("clear-v1-activity", err);
   }

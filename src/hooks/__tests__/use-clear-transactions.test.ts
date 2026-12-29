@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { toV1Transactions } from "../use-clear-transactions";
-import type { ClearV1Event } from "../use-clear-v1";
+import type { ClearV1Event, ClearV1Leg } from "../use-clear-v1";
 
 const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
 const USDT = "0xdac17f958d2ee523a2206206994597c13d831ec7";
@@ -115,5 +115,72 @@ describe("toV1Transactions", () => {
   it("keeps distinct txs and maps rebalances", () => {
     const r = toV1Transactions([event({}), event({ tx_hash: "0xb", kind: "rebalance" })]);
     expect(r.map((t) => t.type)).toEqual(["swap", "rebalance"]);
+  });
+});
+
+describe("toV1Transactions path", () => {
+  const BLP = "0xd1b4d7f6f651c13b687a22fc97b718aad3a0e41d";
+  const USDS = "0xdc035d45d973e3ec169d2276ddab16f1e407384f";
+  const USDG = "0xe343167631d89b6ffc58b88d6b7fb0228795491d";
+  const GHO = "0x40d16fc0246ad3160ccc09b8d0d3a2cd28ae6c2f";
+  const leg = (log_index: number, kind: "deposit" | "withdraw", ...tokens: string[]): ClearV1Leg => ({ tx_hash: "0xa", log_index, kind, tokens });
+  const path = (events: ClearV1Event[], legs?: ClearV1Leg[]) =>
+    toV1Transactions(events, undefined, legs)[0].path.map((stop) => stop.map((t) => t.symbol).join(" + ")).join(" > ");
+
+  it("ends on the asset bLP was withdrawn as (tx 0xdc6e575a)", () => {
+    const [t] = toV1Transactions(
+      [event({ log_index: 449, token_in: USDS, token_out: BLP, volume_token: BLP, volume_units: 39381.11, volume_usd: 40126.5 })],
+      undefined, [leg(453, "withdraw", USDT)]);
+    expect(t.path.map((s) => s.map((x) => x.symbol))).toEqual([["USDS"], ["bLP"], ["USDT"]]);
+    expect(t.amountInUsd).toBe(40126.5);
+  });
+  it("ends on both assets of a proportional withdrawal (tx 0xda9c07e7)", () => {
+    expect(path([event({ log_index: 376, token_in: USDS, token_out: BLP })], [leg(381, "withdraw", USDC, USDT)])).toBe("USDS > bLP > USDC + USDT");
+  });
+  const split = (legs: ClearV1Leg[]) =>
+    toV1Transactions([event({ log_index: 376, token_in: USDS, token_out: BLP })], undefined, legs)[0].path[2].map((t) => [t.symbol, t.share]);
+  it("gives each coin's share of a two-coin payout (tx 0xda9c07e7)", () => {
+    const [usdc, usdt] = split([{ ...leg(381, "withdraw", USDC, USDT), amounts: [11011.62, 5712.48] }]);
+    expect([usdc[0], usdt[0]]).toEqual(["USDC", "USDT"]);
+    expect(usdc[1]).toBeCloseTo(0.6584, 4);
+    expect(usdt[1]).toBeCloseTo(0.3416, 4);
+  });
+  it("adds up several withdrawals before taking the shares", () => {
+    expect(split([{ ...leg(381, "withdraw", USDC, USDT), amounts: [10, 20] }, { ...leg(390, "withdraw", USDC), amounts: [10] }]))
+      .toEqual([["USDC", 0.5], ["USDT", 0.5]]);
+  });
+  it("hides a coin under 1% of the payout (tx 0xb143c7a3)", () => {
+    expect(split([{ ...leg(381, "withdraw", USDC, USDT), amounts: [0.003, 32.91] }])).toEqual([["USDT", undefined]]);
+  });
+  it("shows both coins without shares when the Worker sends no amounts", () => {
+    expect(split([leg(381, "withdraw", USDC, USDT)])).toEqual([["USDC", undefined], ["USDT", undefined]]);
+  });
+  it("starts from the asset deposited for bLP (tx 0x604ebd9a)", () => {
+    expect(path([event({ log_index: 491, token_in: BLP, token_out: USDG })], [leg(484, "deposit", USDT)])).toBe("USDT > bLP > USDG");
+  });
+  it("joins a withdrawal to the next swap (tx 0xff308bb4)", () => {
+    expect(path([
+      event({ log_index: 230, token_in: USDT, token_out: USDC }),
+      event({ log_index: 219, token_in: GHO, token_out: BLP }),
+    ], [leg(223, "withdraw", USDC, USDT)])).toBe("GHO > bLP > USDC + USDT > USDC");
+  });
+  it("ignores a later dust deposit and its withdrawal (tx 0xc8c936cc)", () => {
+    expect(path([event({ log_index: 380, token_in: USDS, token_out: BLP })],
+      [leg(389, "withdraw", USDT), leg(401, "deposit", USDC), leg(405, "withdraw", USDT)])).toBe("USDS > bLP > USDT");
+  });
+  it("shows the same swap repeated in one tx once", () => {
+    expect(path([event({ log_index: 3 }), event({ log_index: 1 })])).toBe("USDT > USDC");
+  });
+  it("leaves out liquidity that no swap leg touches", () => {
+    expect(path([event({ log_index: 30 })], [leg(11, "deposit", USDT)])).toBe("USDT > USDC");
+  });
+  it("completes a rebalance that ends in bLP (tx 0xd75d1d95)", () => {
+    expect(path([event({ kind: "rebalance", log_index: 1, token_in: USDG, token_out: BLP })], [leg(2, "withdraw", USDT)])).toBe("USDG > bLP > USDT");
+  });
+  it("keeps the swap's own ends when the Worker sends no legs", () => {
+    expect(path([event({ token_in: USDS, token_out: BLP })])).toBe("USDS > bLP");
+  });
+  it("falls back to first in, last out when legs do not connect", () => {
+    expect(path([event({ log_index: 1, token_in: USDT, token_out: USDC }), event({ log_index: 2, token_in: GHO, token_out: BLP })])).toBe("USDT > bLP");
   });
 });

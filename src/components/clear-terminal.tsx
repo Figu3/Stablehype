@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { ExternalLink, ArrowRight, RefreshCw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useClearV1Activity } from "@/hooks/use-clear-v1";
@@ -8,6 +8,7 @@ import {
   toV1Transactions,
   useClearTransactions,
   type ClearTransaction,
+  type TxToken,
   type TxTypeFilter,
 } from "@/hooks/use-clear-transactions";
 import { ACTOR_TAG_CLASS, ORIGIN_CLASS, byTag, shortAddr } from "@/components/clear-protocol/v1/helpers";
@@ -34,7 +35,7 @@ const TYPE_OPTIONS: { value: TxTypeFilter; label: string }[] = [
 ];
 const DEFAULT_TYPE: TxTypeFilter = "swap";
 
-const AT_PAR_NOTE = "V1 amounts are counted at par (1 token = $1); v0.2 amounts are in USD.";
+const AT_PAR_NOTE = "V1 amounts are counted at par (1 token = $1, bLP at its redemption price); v0.2 amounts are in USD.";
 
 const FILTER_BUTTON = "px-2.5 py-1 text-xs font-medium rounded-md transition-colors border";
 const FILTER_IDLE = "text-muted-foreground hover:text-foreground hover:bg-muted/50 border-transparent";
@@ -64,6 +65,10 @@ function formatAge(ts: number): string {
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
   return `${Math.floor(diff / 86400)}d ago`;
 }
+
+/** Every stop of a trade inside Clear. A v0.2 row has its two ends only. */
+const pathOf = (tx: ClearTransaction): TxToken[][] => tx.path ?? [[tx.tokenIn], [tx.tokenOut]];
+const PATH_COLUMN = "min-w-[120px] sm:w-72 sm:shrink-0";
 
 const EMPTY_CELL = "text-[10px] text-muted-foreground/40";
 
@@ -171,15 +176,26 @@ function TxRow({ tx, showOutVsIn }: { tx: ClearTransaction; showOutVsIn: boolean
       </span>
       <OriginCell tx={tx} />
 
-      {/* Token in, token out */}
-      <div className="flex items-center gap-1.5 min-w-[120px]">
-        <span className="text-sm font-medium text-foreground">
-          {tx.tokenIn.symbol ?? tx.tokenIn.address.slice(0, 6)}
-        </span>
-        <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" aria-label="to" />
-        <span className="text-sm font-medium text-foreground">
-          {tx.tokenOut.symbol ?? tx.tokenOut.address.slice(0, 6)}
-        </span>
+      {/* The trade's path inside Clear */}
+      <div className={`flex flex-wrap items-center gap-x-1.5 ${PATH_COLUMN}`}>
+        {pathOf(tx).map((stop, i) => (
+          <Fragment key={i}>
+            {i > 0 && <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" aria-label="to" />}
+            <span className="text-sm font-medium text-foreground whitespace-nowrap">
+              {stop.map((t, j) => (
+                <Fragment key={t.address}>
+                  {j > 0 && " + "}
+                  {t.symbol ?? t.address.slice(0, 6)}
+                  {t.share !== undefined && (
+                    <span className="ml-1 text-[10px] font-normal text-muted-foreground" title="Share of what Clear paid out or took in at this step">
+                      {Math.round(t.share * 100)}%
+                    </span>
+                  )}
+                </Fragment>
+              ))}
+            </span>
+          </Fragment>
+        ))}
       </div>
 
       <ByCell tx={tx} />
@@ -250,7 +266,7 @@ export function ClearTerminal() {
   });
   const { data: v1Data, isLoading: v1Loading, isError: v1Failed } = useClearV1Activity("swap,rebalance", { limit: V1_ROWS });
 
-  const v1All = useMemo(() => toV1Transactions(v1Data?.events ?? [], v1Data?.tokens), [v1Data]);
+  const v1All = useMemo(() => toV1Transactions(v1Data?.events ?? [], v1Data?.tokens, v1Data?.legs), [v1Data]);
   // A full page means older V1 events exist that this list does not hold.
   const v1Capped = (v1Data?.events.length ?? 0) >= V1_ROWS;
 
@@ -266,7 +282,7 @@ export function ClearTerminal() {
   const tokenOptions = useMemo(() => {
     const seen = new Map<string, string>(TOKEN_OPTIONS.map((o) => [o.value, o.label]));
     for (const t of v1All) {
-      for (const token of [t.tokenIn, t.tokenOut]) {
+      for (const token of t.path.flat()) {
         const address = token.address.toLowerCase();
         if (address && token.symbol && !seen.has(address)) seen.set(address, token.symbol);
       }
@@ -277,7 +293,7 @@ export function ClearTerminal() {
   const transactions = useMemo(() => {
     const v1 = v1All.filter((t) =>
       (typeFilter === "all" || t.type === typeFilter) &&
-      (tokenFilter === null || t.tokenIn.address.toLowerCase() === tokenFilter || t.tokenOut.address.toLowerCase() === tokenFilter) &&
+      (tokenFilter === null || t.path.flat().some((token) => token.address.toLowerCase() === tokenFilter)) &&
       (originFilter === null || t.origin?.label === originFilter));
     // v0.2 rows carry no origin, so an origin filter leaves them out.
     const v02 = originFilter === null ? (v02Transactions ?? []) : [];
@@ -409,7 +425,7 @@ export function ClearTerminal() {
           <span className="shrink-0 w-[76px]">Type</span>
           <span className="shrink-0 w-8" title="Clear version: V1 or v0.2">Ver</span>
           <span className="shrink-0 w-24" title="The contract the transaction called. V1 swaps only">Origin</span>
-          <span className="min-w-[120px]">In → Out</span>
+          <span className={PATH_COLUMN} title="The trade's path inside Clear. Steps on other venues in the same transaction are not shown">Path in Clear</span>
           <span className="hidden sm:block shrink-0 w-36" title="Known address behind the transaction: bot, team, keeper or relayer">By</span>
           <span className="flex-1 text-right" title={AT_PAR_NOTE}>Amount in</span>
           {showOutVsIn && (
